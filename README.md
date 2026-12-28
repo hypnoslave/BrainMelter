@@ -2,6 +2,8 @@
 
 A browser studio for animated spirals, hearts and stars. Edit colours, shape, timing and words, lay up to eight patterns over each other with see-through bands, then export a looping MP4.
 
+On phones the tabs sit at the bottom and each one shows its settings in short groups. Drag the preview to bend the pattern, pinch to zoom and turn it, and drag the handle to resize the settings.
+
 No build step: open `index.html`, or serve the folder with any static host such as GitHub Pages.
 
 **Photosensitivity warning:** fast, high-contrast patterns can trigger seizures in some people.

@@ -2,19 +2,20 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>MidasSpiral</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Caveat:wght@400..700&family=Familjen+Grotesk:wght@400;500;600;700&family=Figtree:ital,wght@0,300..900;1,300..900&family=Gloock&family=Space+Mono:ital,wght@0,400;0,700;1,400;1,700&family=Unbounded:wght@200..900&display=swap">
 <!-- Raise v whenever these files change, so a browser never mixes old and new ones. -->
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
-<main class="app">
+<main class="app" id="app">
   <section class="stage" id="stage" aria-label="Preview">
     <canvas id="view" aria-label="Animated pattern preview"></canvas>
     <p class="hint" id="hint">Drag to bend the pattern. Double-click to turn it to gold.</p>
+    <button type="button" id="leave" class="leave">Close</button>
     <div class="recbar" id="recbar" hidden>
       <span id="rectext">Recording</span>
       <progress id="recprog" max="1" value="0"></progress>
@@ -29,7 +30,7 @@
       <span class="spacer"></span>
       <div class="seg" id="frames" role="radiogroup" aria-label="Frame shape"></div>
       <span class="custom" id="custom" hidden></span>
-      <button type="button" id="full" class="quiet">Full screen</button>
+      <button type="button" id="full" class="quiet" aria-label="Full screen"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg><span>Full screen</span></button>
     </div>
     <div class="scroller" id="scroller"><div class="track" id="track"></div></div>
   </section>
@@ -44,6 +45,10 @@
     <div class="layers" id="layers" role="radiogroup" aria-label="Layer to edit" hidden></div>
     <div class="tabs" id="tabs" role="tablist"></div>
     <p class="risk" id="risk" hidden>These settings flash more than 3 times a second, which can trigger seizures in some people.</p>
+    <div class="sheet" id="sheet">
+      <button type="button" class="grip" id="grip" aria-label="Resize the settings"></button>
+      <div class="parts" id="parts" role="radiogroup" aria-label="Settings group"></div>
+    </div>
     <div class="body" id="body" role="tabpanel"></div>
   </aside>
 </main>
@@ -78,8 +83,8 @@
 </dialog>
 <div class="toast" id="toast" role="status"></div>
 
-<script src="render.js?v=3"></script>
+<script src="render.js?v=4"></script>
 <script src="export.locked.js"></script>
-<script src="app.js?v=3"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>

@@ -17,6 +17,9 @@ const svg = (tag, attrs = {}) => {
   return n;
 };
 
+/* Phones and narrow windows get their own layout: preview on top, tabs at the bottom, settings in between. */
+const phone = matchMedia('(max-width: 860px), (max-height: 520px) and (pointer: coarse)');
+
 /* ---------- every editable value: label, slider min, slider max, step, options ----------
    `hard` is what may be typed; the slider covers the useful part of it. */
 const PCT = { unit: '%', scale: 100 }, DEG = { unit: '°' }, SEC = { unit: 's' };
@@ -443,8 +446,8 @@ function compose(ctx, W, H) {
 const frameRatio = () => FRAMES[S.frame] || S.custom.w / S.custom.h;
 function layout() {
   if (rec) return;
-  const box = $('stage').getBoundingClientRect(), full = !!document.fullscreenElement;
-  const pad = full ? 0 : innerWidth < 860 ? 10 : 24;
+  const box = $('stage').getBoundingClientRect(), full = isFull();
+  const pad = full ? 0 : phone.matches ? 8 : 24;
   let w = box.width - pad * 2, h = box.height - pad * 2;
   if (!full) { const a = frameRatio(); if (w / h > a) w = h * a; else h = w / a; }
   const dpr = Math.min(devicePixelRatio || 1, 2);
@@ -456,6 +459,7 @@ function tick(now) {
   requestAnimationFrame(tick);
   const dt = Math.min(.1, (now - last) / 1000);
   last = now;
+  if (awake !== (!!rec || (playing && isFull()))) keepAwake(!awake);
   if (rec) return rec.recorder ? recordFrame(now) : undefined;
   if (playing) {
     step(clock, null, dt);
@@ -469,14 +473,14 @@ function tick(now) {
   syncTime();
 }
 function drawThumbs(dt) {
-  const paint = frameNo++ % 4 === 0, looks = owner().looks, now = activeClock();
+  const paint = frameNo++ % 4 === 0, seen = patternsBox.isConnected, looks = owner().looks, now = activeClock();
   const small = (ctx, pattern, l, c) => { l = resolveLook(l, c.all); ctx.drawImage(thumbGl.draw(180, 180, [{ pattern, l, clock: drawClock(c, l) }]), 0, 0); };
   for (const [key, t] of Object.entries(thumbs)) {
     const l = looks[key] || S.looks[key], c = key === patternNow() ? now : t.clock;
     if (c !== now) step(c, resolveLook(l, c.all), dt);
-    if (paint) small(t.ctx, key, l, c);
+    if (paint && seen) small(t.ctx, key, l, c);
   }
-  if (paint && S.mix.length) stack().forEach((x, i) => chips[i] && small(chips[i], x.pattern, x.look, x.clock));
+  if (paint && !$('layers').hidden && !(phone.matches && tab === 'Words')) stack().forEach((x, i) => chips[i] && small(chips[i], x.pattern, x.look, x.clock));
 }
 
 /* ---------- colour changes spread outward from a point ---------- */
@@ -501,6 +505,8 @@ function group(title, kids, open = false) {
   const id = tab + title;
   return el('details', { open: opened[id] ?? open, ontoggle: e => { opened[id] = e.target.open; } }, el('summary', {}, title), el('div', { class: 'stack' }, ...kids));
 }
+/* Names the group that loose controls belong to on phones, where each tab shows one group at a time. */
+const part = (title, nodes) => { nodes.forEach(n => { n.dataset.part = title; }); return nodes; };
 function slider(label, obj, key, min, max, stepBy, o = {}) {
   const sc = o.scale || 1, [lo, hi] = o.hard || [min, max];
   const num = el('input', { type: 'number', step: +(stepBy * sc).toFixed(4), 'aria-label': `${label}, exact value` });
@@ -516,15 +522,43 @@ function slider(label, obj, key, min, max, stepBy, o = {}) {
     show(); o.after?.(); changed();
   };
   range.addEventListener('input', () => set(+range.value));
+  const rail = el('div', { class: 'rail' }, range);
+  slideByTouch(rail, range, () => obj[key], set);
   num.addEventListener('input', () => { if (num.value !== '') set(num.valueAsNumber / sc); });
   num.addEventListener('blur', show);
   show();
   syncs.push(show);
   const box = el('span', { class: 'num' }, num, ...(o.unit ? [el('span', {}, o.unit)] : []));
-  if (o.anim === false) return el('div', { class: 'field' }, el('span', {}, label), box, range);
+  if (o.anim === false) return el('div', { class: 'field' }, el('span', {}, label), box, rail);
   const a = animator(label, obj, key, m => slider('Goes to', m, 'to', min, max, stepBy, { ...o, anim: false, after: null, whole: WHOLE.has(key) }),
     () => o.to ?? (obj[key] > (min + max) / 2 ? obj[key] - (max - min) * .3 : obj[key] + (max - min) * .3));
-  return el('div', { class: 'field' }, el('span', {}, label), a.button, box, range, a.panel);
+  return el('div', { class: 'field' }, el('span', {}, label), a.button, box, rail, a.panel);
+}
+/* On touch screens the range ignores fingers and the strip around it takes over. The value moves by how far the finger
+   travels, so it never jumps when touched, and swiping up or down over it still scrolls. A tap jumps to that spot. */
+function slideByTouch(rail, range, get, set) {
+  rail.addEventListener('pointerdown', e => {
+    if (e.target === range) return;
+    const box = range.getBoundingClientRect(), lo = +range.min, hi = +range.max, stepBy = +range.step, knob = 28, from = clamp(get(), lo, hi);
+    const to = v => set(+(lo + Math.round((clamp(v, lo, hi) - lo) / stepBy) * stepBy).toFixed(4));
+    let start = null;
+    const move = ev => {
+      if (ev.pointerId !== e.pointerId) return;
+      if (start === null) {
+        const d = ev.clientX - e.clientX;
+        if (Math.abs(d) < 5) return;
+        start = e.clientX + Math.sign(d) * 5; rail.classList.add('held');
+      }
+      to(from + (ev.clientX - start) / (box.width - knob) * (hi - lo));
+    };
+    const end = ev => {
+      if (ev.pointerId !== e.pointerId) return;
+      removeEventListener('pointermove', move); removeEventListener('pointerup', end); removeEventListener('pointercancel', end);
+      rail.classList.remove('held');
+      if (ev.type === 'pointerup' && start === null) to(lo + (ev.clientX - box.left - knob / 2) / (box.width - knob) * (hi - lo));
+    };
+    addEventListener('pointermove', move); addEventListener('pointerup', end); addEventListener('pointercancel', end);
+  });
 }
 /* The wave button beside a value: makes it travel to a second value and back. */
 function animator(label, obj, key, target, start) {
@@ -667,8 +701,38 @@ function colourTab() {
     addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
   }
 
+  /* Phones show the bands as a flat strip, which leaves room for the sliders. */
+  const strip = el('div', { class: 'strip' }), cells = [], grips = [];
+  function drawStrip() {
+    if (!cells.length) l.bands.forEach((x, i) => {
+      cells.push(el('button', { type: 'button', 'aria-pressed': String(i === band), onclick: () => { band = i; renderBody(); } }, el('i')));
+      if (i === l.bands.length - 1) return;
+      const k = el('span', { class: 'cut' });
+      let start, pair;
+      k.addEventListener('pointerdown', () => { start = x.w; pair = x.w + l.bands[i + 1].w; });
+      dragging(k, (ev, e0) => {
+        const sum = total(), min = sum * .02;
+        x.w = clamp(start + (ev.clientX - e0.clientX) / strip.clientWidth * sum, min, pair - min);
+        l.bands[i + 1].w = pair - x.w;
+        drawStrip(); syncs.forEach(f => f()); changed();
+      });
+      grips.push(k);
+    });
+    if (!strip.children.length) strip.append(...cells, ...grips);
+    showShare();
+    let at = 0;
+    l.bands.forEach((x, i) => {
+      at += x.w;
+      cells[i].style.flexGrow = x.w / total() * 100;
+      cells[i].setAttribute('aria-label', `Band ${i + 1}, ${x.c}, ${pct(x.a)} opaque`);
+      cells[i].firstChild.style.cssText = `background:${x.c};opacity:${x.a}`;
+      if (grips[i]) grips[i].style.left = at / total() * 100 + '%';
+    });
+  }
+  const flat = phone.matches, drawBands = flat ? drawStrip : drawRing;
+
   const tints = [];
-  function applyHsv() { b.c = hsvToHex(hsv.h % 360, hsv.s, hsv.v); hexInput.value = b.c; paintTints(); drawRing(); }
+  function applyHsv() { b.c = hsvToHex(hsv.h % 360, hsv.s, hsv.v); hexInput.value = b.c; paintTints(); drawBands(); }
   function paintTints() {
     const hue = Array.from({ length: 7 }, (_, i) => hsvToHex(i * 60 % 360, Math.max(.35, hsv.s), Math.max(.5, hsv.v)));
     const bars = [hue, [hsvToHex(hsv.h % 360, 0, hsv.v), hsvToHex(hsv.h % 360, 1, hsv.v)], ['#000000', hsvToHex(hsv.h % 360, hsv.s, 1)]];
@@ -680,7 +744,7 @@ function colourTab() {
     slider('Brightness', hsv, 'v', 0, 1, .01, { ...PCT, after: applyHsv, anim: false, digits: 0 }),
   ];
   fields.forEach(f => { const i = f.querySelector('input[type=range]'); i.classList.add('tint'); tints.push(i); });
-  paintTints(); drawRing();
+  paintTints(); drawBands();
   hexInput.addEventListener('change', () => {
     const v = readHex(hexInput.value);
     if (v) { b.c = v; changed(); renderBody(); } else { hexInput.value = b.c; toast('Use a hex colour such as #F7C437'); }
@@ -698,25 +762,27 @@ function colourTab() {
   };
   const move = colourAnimator('Band colour', b, 'c');
 
-  return [
-    el('div', { class: 'ringwrap' }, ring, el('div', { class: 'ringmid' }, hexInput, share)),
+  const bands = part('Bands', [
+    ...(flat ? [strip, el('div', { class: 'row under' }, share, hexInput)] : [el('div', { class: 'ringwrap' }, ring, el('div', { class: 'ringmid' }, hexInput, share))]),
     el('div', { class: 'row' },
       button('Add band', add, { disabled: l.bands.length >= MAX_BANDS }),
       button('Remove', () => setBands(structuredClone(l.bands).filter((_, i) => i !== band)), { disabled: l.bands.length <= 2 }),
       button('Surprise me', shuffle)),
     ...fields,
     el('div', { class: 'field' }, el('span', {}, 'Animate this colour'), move.button, move.panel),
-    slider('Band opacity', b, 'a', 0, 1, .01, { ...PCT, to: 0, after: drawRing }),
-    slider('Band width', b, 'w', .1, 4, .05, { after: drawRing, hard: [.01, 100] }),
-    el('hr'),
+    slider('Band opacity', b, 'a', 0, 1, .01, { ...PCT, to: 0, after: drawBands }),
+    slider('Band width', b, 'w', .1, 4, .05, { after: drawBands, hard: [.01, 100] }),
+  ]);
+  const palettes = part('Palettes', [
     el('div', { class: 'pals' }, ...Object.entries(PALETTES).map(([name, cs]) => {
       const stops = cs.map((c, i) => `${c} ${i / cs.length * 100}% ${(i + 1) / cs.length * 100}%`).join(',');
       const i = el('i'); i.style.background = `linear-gradient(90deg, ${stops})`;
       return el('button', { type: 'button', onclick: () => { band = 0; setBands(keepClear(bandsOf(cs), l.bands)); } }, i, name);
     })),
-    button('Turn it to gold', () => turnToGold(0, 0)),
-    group('All colours together', ['drift', 'hue', 'sat', 'bright', 'contrast'].map(k => lookCtl(k)), true),
-  ];
+    button('Turn it to gold', () => turnToGold(0, 0), { style: 'flex:none' }),
+  ]);
+  const all = group('All colours together', ['drift', 'hue', 'sat', 'bright', 'contrast'].map(k => lookCtl(k)), true);
+  return flat ? [...palettes, ...bands, all] : [...bands, el('hr'), ...palettes, all];
 }
 
 /* ---------- shape tab ---------- */
@@ -760,7 +826,8 @@ function curveEditor(b, at, { title, names, note, presets }) {
   const g = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'breath', role: 'img', 'aria-label': title });
   const path = svg('path'), dot = svg('circle', { r: 6, class: 'now' });
   const keys = ['in', 'hold', 'out', 'rest'], pts = keys.map(() => svg('circle', { r: 8, class: 'pt' }));
-  g.append(path, dot, ...pts);
+  const grabs = keys.map(() => svg('circle', { r: phone.matches ? 22 : 12, class: 'grab' }));
+  g.append(path, dot, ...pts, ...grabs);
   const fit = () => Math.max(8, breathLength(b) * 1.15);
   let span = fit();
   const X = t => 14 + t / span * (W - 28), Y = v => bot - (v + 1) / 2 * (bot - top);
@@ -771,11 +838,11 @@ function curveEditor(b, at, { title, names, note, presets }) {
     let t = 0;
     keys.forEach((k, i) => {
       t += b[k];
-      pts[i].setAttribute('cx', X(t)); pts[i].setAttribute('cy', i < 2 ? top : bot);
+      for (const n of [pts[i], grabs[i]]) { n.setAttribute('cx', X(t)); n.setAttribute('cy', i < 2 ? top : bot); }
       if (nums[k] && document.activeElement !== nums[k]) nums[k].value = +b[k].toFixed(3);
     });
   }
-  pts.forEach((p, i) => {
+  grabs.forEach((p, i) => {
     let start;
     p.addEventListener('pointerdown', () => { start = b[keys[i]]; });
     dragging(p, (ev, e0) => {
@@ -966,6 +1033,8 @@ function scenes() {
   });
   return el('div', { class: 'scenes' }, ...sceneTiles);
 }
+const readyMixes = () => [scenes(), button('Surprise me', () => useScene(randomScene()), { style: 'flex:none' }),
+  el('p', { class: 'note' }, 'These replace your patterns and keep your words. Undo brings your patterns back.')];
 const fromTable = (table, obj, key) => { const [name, a, b, st, o] = table[key]; return slider(name, obj, key, a, b, st, o); };
 function addLayer(pattern) {
   commit();
@@ -979,13 +1048,13 @@ function addLayer(pattern) {
   }
   l.bands = gaps(l.bands);
   S.mix.push({ pattern, looks: { [pattern]: l }, ...layerDefaults() });
-  layer = S.mix.length; band = 0;
+  layer = S.mix.length; band = 0; chosen.Mix = 'This layer';
   changed(); refresh();
 }
 function mixTab() {
   const m = S.mix[layer - 1], full = S.mix.length + 1 >= MAX_LAYERS;
-  const add = [el('p', { class: 'note' }, full ? `That is all ${MAX_LAYERS} layers.` : 'Lay another pattern on top:'),
-    el('div', { class: 'row' }, ...Object.entries(PATTERNS).map(([k, name]) => button(name, () => addLayer(k), { disabled: full, id: 'lay-' + k })))];
+  const add = part('Add a layer', [el('p', { class: 'note' }, full ? `That is all ${MAX_LAYERS} layers.` : 'Lay another pattern on top:'),
+    el('div', { class: 'row' }, ...Object.entries(PATTERNS).map(([k, name]) => button(name, () => addLayer(k), { disabled: full, id: 'lay-' + k })))]);
   const clear = m && look().bands.some(b => b.a < 1);
   const swap = d => {
     const i = layer - 1, j = i + d, c = clock.mix;
@@ -998,7 +1067,7 @@ function mixTab() {
   ];
   const threshold = m && ['dark', 'light'].includes(m.area);
   return [
-    ...(m ? [
+    ...(m ? part('This layer', [
       choose('How it mixes', m, 'mode', BLENDS), fromTable(MIX, m, 'amount'),
       button(clear ? 'Make every band solid' : 'Clear every second band', () => { const l = look(); setBands(clear ? l.bands.map(b => ({ ...b, a: 1 })) : gaps(l.bands)); renderBody(); }, { style: 'flex:none' }),
       el('p', { class: 'note' }, 'Clear bands show what lies below. Set the opacity of each band in Colour.'),
@@ -1009,10 +1078,9 @@ function mixTab() {
       el('div', { class: 'row wrap' },
         button('Move down', () => swap(-1), { disabled: layer < 2 }), button('Move up', () => swap(1), { disabled: layer === S.mix.length }),
         button('Remove', () => { commit(); S.mix.splice(layer - 1, 1); clock.mix.splice(layer - 1, 1); layer--; band = 0; changed(); refresh(); })),
-    ] : [el('p', { class: 'note' }, S.mix.length ? 'This is the bottom pattern. Pick another layer above to change how it mixes.' : `Lay up to ${MAX_LAYERS - 1} more patterns over this one. Each keeps its own colours, shape and motion.`)]),
+    ]) : part('Add a layer', [el('p', { class: 'note' }, S.mix.length ? 'This is the bottom pattern. Pick another layer above to change how it mixes.' : `Lay up to ${MAX_LAYERS - 1} more patterns over this one. Each keeps its own colours, shape and motion.`)])),
     ...add,
-    group('Ready mixes', [scenes(), button('Surprise me', () => useScene(randomScene()), { style: 'flex:none' }),
-      el('p', { class: 'note' }, 'These replace your patterns and keep your words. Undo brings your patterns back.')], true),
+    ...(phone.matches ? [] : [group('Ready mixes', readyMixes(), true)]),
     group('Whole picture', [colourCtl(S.fx, 'back'), el('p', { class: 'note' }, 'The background shows through clear bands of the bottom pattern.'), ...Object.keys(FX).map(k => fromTable(FX, S.fx, k))], true),
   ];
 }
@@ -1096,21 +1164,111 @@ function wordsTab() {
 }
 
 /* ---------- panel ---------- */
-const TABS = { Colour: colourTab, Shape: shapeTab, Motion: motionTab, Mix: mixTab, Words: wordsTab };
+const patternsBox = $('patterns');
+/* Phones only: what the desktop shows above its tabs and beside the timeline. */
+function patternTab() {
+  return [
+    ...part('Patterns', [patternsBox, ...readyMixes()]),
+    ...part('Frame shape', [segmented(el('div', { class: 'seg' }), frameNames, S.frame, pickFrame, 'Frame shape'), ...(S.frame === 'Custom' ? [el('div', { class: 'custom' }, ...customSize())] : [])]),
+  ];
+}
+const ICONS = {
+  Pattern: 'M12 12c0-1.5 2.5-1.5 2.5.7S11 16 9 14.5 7.5 8.5 11 7.5s7.5 2 7 6-5 7-9.5 5.5S2.5 13 4 8.5 9 3 13 3',
+  Colour: 'M12 3.5c3.5 4 6 6.800 6 10.200a6 6 0 0 1-12 0c0-3.400 2.5-6.200 6-10.200z',
+  Shape: 'M12 3.5l2.600 5.400 5.900.8-4.300 4.100 1.100 5.900-5.300-2.900-5.300 2.900 1.100-5.900L3.5 9.700l5.900-.8z',
+  Motion: 'M4 9h13M13.5 5.5L17 9l-3.5 3.5M20 16H7M10.5 12.5L7 16l3.5 3.5',
+  Mix: 'M9 3.5h11.5V15H9zM15 15v5.5H3.5V9H9',
+  Words: 'M5 7V5h14v2M12 5v14M9 19h6',
+};
+/* Shorter names for the strip of groups. */
+const SHORT = {
+  Pattern: 'Basics', 'All colours together': 'All colours', 'Heart outline': 'Outline', 'Star outline': 'Outline', 'Edges and light': 'Light',
+  'Centre dot, corners and grain': 'Dot, corners, grain', 'Everything you have animated': 'Animated', 'Colour, outline and shadow': 'Colour and shadow', 'Entrance and exit': 'Entrance',
+};
+const FIRST = { Motion: 'Travel', Words: 'Message' };
+const chosen = {}; // the open group of each tab
+/* Splits a tab into its groups. A note marked as a rule heads every group after it; buttons after the last group close them. */
+function groupsOf(nodes) {
+  const out = new Map(), folded = [], tail = [];
+  let head = [];
+  for (const n of nodes) {
+    if (n.tagName === 'DETAILS') { const kids = [...head, n.lastElementChild]; out.set(n.firstElementChild.textContent, kids); folded.push(kids); }
+    else if (n.classList.contains('rule')) head = [n];
+    else if (folded.length && !n.dataset.part) tail.push(n);
+    else { const t = n.dataset.part || FIRST[tab]; out.set(t, [...(out.get(t) || []), n]); }
+  }
+  folded.forEach(kids => kids.push(...tail));
+  return out;
+}
+const centre = (strip, chip) => { strip.scrollLeft = chip.offsetLeft - strip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2; };
+const TABS = { Pattern: patternTab, Colour: colourTab, Shape: shapeTab, Motion: motionTab, Mix: mixTab, Words: wordsTab };
 function renderBody() {
   syncs = []; curveDots = [];
   band = clamp(band, 0, look().bands.length - 1);
   const body = $('body'), panel = document.querySelector('.panel'), at = [body.scrollTop, panel.scrollTop], focus = document.activeElement?.id;
-  body.replaceChildren(...TABS[tab]());
+  if (phone.matches) {
+    const all = groupsOf(TABS[tab]()), names = [...all.keys()], strip = $('parts');
+    if (!all.has(chosen[tab])) chosen[tab] = names[0];
+    body.replaceChildren(...all.get(chosen[tab]));
+    strip.replaceChildren(...names.map(n => el('button', { type: 'button', role: 'radio', 'aria-checked': String(n === chosen[tab]), onclick: () => showPart(n) }, SHORT[n] || n)));
+    centre(strip, strip.children[names.indexOf(chosen[tab])]);
+  } else body.replaceChildren(...TABS[tab]());
   [body.scrollTop, panel.scrollTop] = at;
   if (focus) $(focus)?.focus({ preventScroll: true });
 }
+function showPart(name) { chosen[tab] = name; $('body').scrollTop = 0; renderBody(); if (!sheet) setSheet(HALF); }
 function renderTabs() {
-  $('tabs').replaceChildren(...Object.keys(TABS).map(t => el('button', {
-    type: 'button', role: 'tab', id: 't-' + t, 'aria-selected': String(t === tab), onclick: () => openTab(t),
-  }, t)));
+  $('app').dataset.tab = tab;
+  $('tabs').replaceChildren(...Object.keys(TABS).filter(t => t !== 'Pattern' || phone.matches).map(t => {
+    const icon = svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
+    icon.append(svg('path', { d: ICONS[t] }));
+    return el('button', {
+      type: 'button', role: 'tab', id: 't-' + t, 'aria-selected': String(t === tab),
+      // On phones, pressing the open tab again folds the settings away to show more of the pattern.
+      onclick: () => { if (phone.matches && t === tab && sheet && $('grip').offsetParent) setSheet(0); else openTab(t); },
+    }, icon, el('span', {}, t));
+  }));
 }
-function openTab(t) { if (tab !== t) { tab = t; $('body').scrollTop = 0; } renderTabs(); renderBody(); }
+function openTab(t) {
+  if (tab !== t) { tab = t; $('body').scrollTop = 0; }
+  if (!sheet) setSheet(HALF);
+  renderTabs(); renderBody();
+}
+
+/* ---------- phone settings sheet: the share of the screen it takes ---------- */
+const HALF = .38, TALL = .62;
+let sheet = HALF;
+function setSheet(v) {
+  sheet = v;
+  $('app').style.setProperty('--share', v);
+  $('app').classList.toggle('folded', !v);
+  $('grip').setAttribute('aria-expanded', String(v > 0));
+}
+{
+  let from, moved;
+  $('grip').addEventListener('pointerdown', () => { from = $('body').offsetHeight; moved = false; });
+  dragging($('grip'), (ev, e0) => {
+    const d = ev.clientY - e0.clientY;
+    if (!moved && Math.abs(d) < 5) return;
+    moved = true; $('app').classList.add('sizing');
+    setSheet(clamp((from - d) / $('app').offsetHeight, 0, TALL));
+  }, () => {
+    $('app').classList.remove('sizing');
+    if (moved) setSheet([0, HALF, TALL].reduce((a, b) => (Math.abs(b - sheet) < Math.abs(a - sheet) ? b : a)));
+  });
+  // A press without a drag steps through the sizes; this also serves the keyboard.
+  $('grip').onclick = () => { if (!moved) setSheet(sheet === HALF ? TALL : HALF); moved = false; };
+}
+/* Keeps the page inside what the on-screen keyboard leaves free. */
+function fitKeyboard() {
+  const v = window.visualViewport, app = $('app');
+  if (!v || v.scale > 1.01) return;
+  const typing = phone.matches && document.activeElement?.matches('textarea, input:not([type=range], [type=checkbox], [type=color])') && v.height < screen.height * .62;
+  app.classList.toggle('typing', !!typing);
+  if (phone.matches) app.style.setProperty('--vh', v.height + 'px'); else app.style.removeProperty('--vh');
+  if (typing) { scrollTo(0, 0); document.activeElement.scrollIntoView({ block: 'nearest' }); }
+}
+window.visualViewport?.addEventListener('resize', fitKeyboard);
 
 const thumbs = {};
 for (const [k, name] of Object.entries(PATTERNS)) {
@@ -1125,22 +1283,23 @@ for (const [k, name] of Object.entries(PATTERNS)) {
     o.pattern = k; band = 0; wipe = null; changed(); refresh();
   } }, c, name);
   thumbs[k] = { ctx: c.getContext('2d'), btn, clock: newClock() };
-  $('patterns').append(btn);
+  patternsBox.append(btn);
 }
 
 /* The strip of layers. Shown once there is something to choose between. */
 let chips = [];
 function renderLayers() {
   chips = [];
-  $('layers').hidden = !S.mix.length;
+  $('layers').hidden = !S.mix.length && !phone.matches;
   $('layers').replaceChildren(...stack().map(({ pattern }, i) => {
     const c = el('canvas', { width: 180, height: 180 });
     chips.push(c.getContext('2d'));
     return el('button', { type: 'button', role: 'radio', 'aria-checked': String(i === layer), onclick: () => pickLayer(i) }, c, `${i + 1} ${PATTERNS[pattern]}`);
-  }));
+  }), ...(phone.matches ? [el('button', { type: 'button', class: 'more', 'aria-label': 'Add a layer', onclick: () => { chosen.Mix = 'Add a layer'; openTab('Mix'); } }, '+')] : []));
   // Keep the chosen layer in sight when the strip is wider than the panel.
   const strip = $('layers'), chip = strip.children[layer];
-  strip.scrollLeft = chip.offsetLeft - strip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2;
+  centre(strip, chip);
+  strip.scrollTop = chip.offsetTop - (strip.clientHeight - chip.offsetHeight) / 2;
 }
 function pickLayer(i) { layer = i; band = 0; refresh(); }
 
@@ -1179,8 +1338,9 @@ function renderTrack() {
   kids.push(el('button', { type: 'button', class: 'add', onclick: () => {
     w.items.push(newMessage('New message'));
     w.on = true; msg = w.items.length - 1; clock.words = startOf(msg) + .5;
+    chosen.Words = 'Message';
     changed(); openTab('Words'); renderTrack();
-    const t = $('msgtext'); t.focus({ preventScroll: innerWidth < 860 }); t.select();
+    const t = $('msgtext'); t.focus({ preventScroll: phone.matches }); t.select();
     $('scroller').scrollLeft = 1e6;
   } }, 'Add message'));
   track.replaceChildren(...kids);
@@ -1203,35 +1363,78 @@ function setPlaying(v) {
 }
 $('play').onclick = () => setPlaying(!playing);
 $('undo').onclick = undo;
-$('full').onclick = () => $('stage').requestFullscreen().catch(() => toast('Full screen is not available here'));
-$('full').hidden = !document.fullscreenEnabled;
-document.addEventListener('fullscreenchange', layout);
+/* iPhones allow full screen for videos only, so there the stage covers the page instead. */
+const isFull = () => !!document.fullscreenElement || $('stage').classList.contains('cover');
+let leaveTimer;
+function showLeave() {
+  $('leave').classList.remove('gone');
+  clearTimeout(leaveTimer); leaveTimer = setTimeout(() => $('leave').classList.add('gone'), 2500);
+}
+function cover(on) { $('stage').classList.toggle('cover', on); layout(); if (on) showLeave(); }
+$('full').onclick = () => { if (document.fullscreenEnabled) $('stage').requestFullscreen().catch(() => cover(true)); else cover(true); };
+$('leave').onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else cover(false); };
+document.addEventListener('fullscreenchange', () => { layout(); if (isFull()) showLeave(); });
+/* The screen stays on while a video is being made or the pattern plays in full screen. */
+let awake = false, lock = null;
+async function keepAwake(on) {
+  awake = on;
+  try {
+    if (!on) { await lock?.release(); lock = null; } else lock = await navigator.wakeLock?.request('screen');
+  } catch { /* not allowed or not supported: the screen dims as usual */ }
+}
+document.addEventListener('visibilitychange', () => { if (awake && !document.hidden) keepAwake(true); });
 const evenPx = v => Math.max(64, Math.round(v / 2) * 2);
-function renderFrames() {
-  segmented($('frames'), Object.fromEntries(Object.keys(FRAMES).map(k => [k, k])), S.frame, k => { S.frame = k; changed(); renderFrames(); layout(); });
+const frameNames = Object.fromEntries(Object.keys(FRAMES).map(k => [k, k]));
+function pickFrame(k) { S.frame = k; changed(); renderFrames(); layout(); if (tab === 'Pattern') renderBody(); }
+function customSize() {
   const side = (key, label) => el('input', {
     type: 'number', min: 64, max: 7680, step: 2, value: S.custom[key], 'aria-label': label,
     onchange: e => { S.custom[key] = evenPx(clamp(+e.target.value || 1080, 64, 7680)); e.target.value = S.custom[key]; changed(); layout(); },
   });
+  return [side('w', 'Width in pixels'), '×', side('h', 'Height in pixels'), 'px'];
+}
+function renderFrames() {
+  segmented($('frames'), frameNames, S.frame, pickFrame);
   $('custom').hidden = S.frame !== 'Custom';
-  $('custom').replaceChildren(side('w', 'Width in pixels'), '×', side('h', 'Height in pixels'), 'px');
+  $('custom').replaceChildren(...customSize());
 }
 addEventListener('keydown', e => {
   if (rec || $('dlg').open || e.target.closest?.('input:not([type=range]), textarea, select')) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+  else if (e.key === 'Escape' && $('stage').classList.contains('cover')) cover(false);
   else if (e.key === ' ' && !e.target.closest?.('button, [role=button], summary')) { e.preventDefault(); setPlaying(!playing); }
 });
 
 /* ---------- touching the pattern ---------- */
+/* One finger or the mouse bends the pattern, or moves the words. Two fingers set size and rotation. */
+const fingers = new Map();
+let grip = null, tapped = null;
+function takeHold() {
+  const words = tab === 'Words', o = words ? styleNow() : look(), box = view.getBoundingClientRect(), [a, b] = [...fingers.values()];
+  grip = { words, o, box, at: a, from: { ...o }, moved: grip?.moved || false, two: b && { far: Math.hypot(b.x - a.x, b.y - a.y), angle: Math.atan2(b.y - a.y, b.x - a.x) } };
+}
+const inTurn = d => ((d + 180) % 360 + 360) % 360 - 180;
 view.addEventListener('pointerdown', e => {
   if (rec) return;
-  const words = tab === 'Words', o = words ? styleNow() : look(), box = view.getBoundingClientRect();
-  const from = { x: o.x, y: o.y, curve: o.curve, density: o.density };
-  let moved = false;
-  const move = ev => {
-    const dx = (ev.clientX - e.clientX) / box.width, dy = (ev.clientY - e.clientY) / box.height;
-    if (!moved && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 5) return;
-    moved = true;
+  if (isFull()) showLeave();
+  if (e.isPrimary) { fingers.clear(); grip = null; }
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (fingers.size < 3) takeHold();
+});
+addEventListener('pointermove', e => {
+  if (!grip || !fingers.has(e.pointerId)) return;
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  const { words, o, box, at, from, two } = grip, [a, b] = [...fingers.values()];
+  if (two && b) {
+    const by = Math.hypot(b.x - a.x, b.y - a.y) / Math.max(20, two.far), turn = inTurn((Math.atan2(b.y - a.y, b.x - a.x) - two.angle) * 180 / Math.PI);
+    const size = words ? 'size' : 'zoom', angle = words ? 'rotate' : 'angle', [lo, hi] = words ? [.02, 1] : [.1, 6];
+    // Snaps upright, so a pinch alone does not tilt anything.
+    const to = Math.round(inTurn(from[angle] + (words ? turn : -turn)));
+    o[size] = Math.round(clamp(from[size] * by, lo, hi) * 1000) / 1000;
+    o[angle] = Math.abs(to) < 5 ? 0 : to;
+  } else if (!two && !grip.done) {
+    const dx = (a.x - at.x) / box.width, dy = (a.y - at.y) / box.height;
+    if (!grip.moved && Math.hypot(a.x - at.x, a.y - at.y) < 5) return;
     if (words) {
       // Snaps to the middle, so centring by hand is easy.
       const snap = v => (Math.abs(v) < .015 ? 0 : v);
@@ -1240,18 +1443,26 @@ view.addEventListener('pointerdown', e => {
       o.curve = Math.round(clamp(from.curve + dx * 1.2, -.4, 1.4) * 100) / 100;
       o.density = Math.round(clamp(from.density * Math.exp(-dy * 2), .2, 6) * 100) / 100;
     }
-    $('hint').classList.add('gone');
-    syncs.forEach(f => f()); changed();
-  };
-  const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); };
-  addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
-});
-view.addEventListener('dblclick', e => {
-  if (rec) return;
-  const b = view.getBoundingClientRect(), m = Math.min(b.width, b.height) / 2;
+  } else return;
+  grip.moved = true;
   $('hint').classList.add('gone');
-  turnToGold((e.clientX - b.left - b.width / 2) / m, -(e.clientY - b.top - b.height / 2) / m);
+  syncs.forEach(f => f()); changed();
 });
+function letGo(e) {
+  if (!fingers.delete(e.pointerId) || !grip) return;
+  // After a pinch the finger that stays down does nothing, so the pattern does not jump.
+  if (fingers.size) { grip.done = true; grip.two = null; return; }
+  const still = !grip.moved && !grip.done && e.type === 'pointerup', now = performance.now();
+  grip = null;
+  if (still && tapped && now - tapped.t < 400 && Math.hypot(e.clientX - tapped.x, e.clientY - tapped.y) < 30) {
+    const b = view.getBoundingClientRect(), m = Math.min(b.width, b.height) / 2;
+    tapped = null;
+    $('hint').classList.add('gone');
+    turnToGold((e.clientX - b.left - b.width / 2) / m, -(e.clientY - b.top - b.height / 2) / m);
+  } else tapped = still ? { t: now, x: e.clientX, y: e.clientY } : null;
+}
+addEventListener('pointerup', letGo);
+addEventListener('pointercancel', letGo);
 
 /* ---------- export lock ----------
    The export code ships encrypted in export.locked.js. The password is the key, so it appears nowhere in this project. */
@@ -1297,15 +1508,25 @@ function toast(text) {
 
 /* ---------- start ---------- */
 function refresh() {
+  if (phone.matches) patternsBox.remove();
+  else {
+    $('layers').before(patternsBox);
+    if (tab === 'Pattern') tab = 'Colour';
+  }
   msg = clamp(msg, 0, Math.max(0, S.words.items.length - 1));
   layer = clamp(layer, 0, S.mix.length);
   for (const [k, t] of Object.entries(thumbs)) t.btn.setAttribute('aria-checked', String(k === patternNow()));
   renderLayers(); renderTabs(); renderBody(); renderTrack(); renderFrames(); layout(); showRisk();
 }
 addEventListener('pagehide', commit);
+phone.addEventListener('change', () => { refresh(); fitKeyboard(); });
 new ResizeObserver(layout).observe($('stage'));
 loadFonts();
+if (phone.matches) tab = 'Pattern';
+if (matchMedia('(pointer: coarse)').matches) $('hint').textContent = 'Drag to bend. Pinch to zoom and turn. Double-tap for gold.';
+setSheet(HALF);
 setPlaying(playing);
 refresh();
+fitKeyboard();
 setTimeout(() => $('hint').classList.add('gone'), 9000);
 requestAnimationFrame(tick);
