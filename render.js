@@ -8,33 +8,49 @@ in vec2 a; void main(){ gl_Position = vec4(a, 0., 1.); }`;
 
 const FRAG = `#version 300 es
 precision highp float;
-out vec4 o;
+out vec4 o; // colour, and in alpha how much of the first band is here
 uniform vec2 uRes, uCenter, uLight, uShine;
 uniform mat2 uMap; // screen to pattern: rotation, zoom, stretch, mirror
-uniform bool uIsHeart;
+uniform int uShape; // 0 round, 1 heart, 2 star
 uniform float uArms, uK, uCurve, uPhase, uSoft, uSoftGrow, uRelief, uVig, uVigStart, uCore, uGrain, uSeed;
+uniform float uFold, uSwirl;
+uniform vec3 uStar;   // points, inner radius, roundness
+uniform vec3 uRipple; // size, count, phase
+uniform vec3 uWobble; // size, count, phase
+uniform vec2 uEyes;   // how many centres (-1: a linked pair), distance
 uniform vec3 uVigC, uCoreC, uGrade;
 uniform sampler2D uHeart;
 uniform vec3 uCA[${MAX_BANDS}], uCB[${MAX_BANDS}];
 uniform float uEA[${MAX_BANDS + 1}], uEB[${MAX_BANDS + 1}];
 uniform int uNA, uNB;
 uniform vec3 uWipe; // centre.xy, radius; radius < 0 means no wipe
+const float PI = 3.14159265;
 
 float heartRadius(vec2 p){
-  float a = abs(atan(p.x, p.y)) / 3.14159265 * float(${HEART_N - 1});
+  float a = abs(atan(p.x, p.y)) / PI * float(${HEART_N - 1});
   int i = int(a);
   float r0 = texelFetch(uHeart, ivec2(i, 0), 0).r;
   float r1 = texelFetch(uHeart, ivec2(min(i + 1, ${HEART_N - 1}), 0), 0).r;
   return mix(r0, r1, fract(a));
 }
+// Straight edges between tips and inner corners, blended toward a petal curve.
+float starRadius(vec2 p){
+  float a = atan(p.x, p.y), half_ = PI / uStar.x;
+  float b = abs(mod(a + half_, 2. * half_) - half_);
+  float line = uStar.y * sin(half_) / (uStar.y * sin(half_ - b) + sin(b));
+  return 1.2 * mix(line, mix(uStar.y, 1., .5 + .5 * cos(uStar.x * a)), uStar.z);
+}
+vec2 cmul(vec2 a, vec2 b){ return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
 
 // Returns the colour in rgb and the position across the band (0..1) in a.
-vec4 paint(float x, float w, vec3 c[${MAX_BANDS}], float e[${MAX_BANDS + 1}], int n){
+vec4 paint(float x, float w, vec3 c[${MAX_BANDS}], float e[${MAX_BANDS + 1}], int n, out float first){
   vec3 col = vec3(0.); float u = .5;
+  first = 0.;
   for (int i = 0; i < n; i++){
     float a = e[i], b = e[i + 1], cov = 0.;
     for (float k = -1.; k < 1.5; k++) cov += smoothstep(-w, w, x + k - a) - smoothstep(-w, w, x + k - b);
     col += c[i] * cov;
+    if (i == 0) first = cov;
     if (x >= a && x < b) u = (x - a) / (b - a);
   }
   return vec4(col, u);
@@ -45,32 +61,59 @@ void main(){
   vec2 q = (2. * gl_FragCoord.xy - uRes) / m;
   vec2 p = uMap * (q - uCenter);
   float Q = length(q);
-  float R = max(length(p), 1e-4);
-  float r = uIsHeart ? R / heartRadius(p) : R;
-  float l = log(r);
-  float rad = uK * (abs(uCurve) < .004 ? l : (exp(uCurve * l) - 1.) / uCurve);
 
-  // The angle has a seam, so its gradient is analytic; the radial part has none.
-  float turn = uArms / 6.2831853;
-  vec2 g = vec2(dFdx(rad), dFdy(rad)) + turn * (transpose(uMap) * vec2(-p.y, p.x)) / (R * R) * (2. / m);
+  // Warps. Each one bends the plane before the pattern is drawn on it.
+  if (uFold > 1.5){
+    float s = 2. * PI / uFold, a = abs(mod(atan(p.y, p.x), s) - .5 * s);
+    p = length(p) * vec2(cos(a), sin(a));
+  }
+  if (uWobble.x != 0.) p *= 1. + uWobble.x * .4 * sin(uWobble.y * atan(p.y, p.x) + 2. * PI * uWobble.z);
+  if (uRipple.x != 0.) p *= exp(uRipple.x * .35 * sin(2. * PI * (uRipple.y * .5 * length(p) - uRipple.z)));
+  float share = 1.;
+  if (uEyes.x > 1.5){
+    vec2 z = p; float d = uEyes.y;
+    for (int i = 1; i < int(uEyes.x); i++){ z = cmul(z, p); d *= uEyes.y; }
+    p = z - vec2(d, 0.); share = 1. / uEyes.x;
+  } else if (uEyes.x < 0.){
+    vec2 a = p - vec2(uEyes.y, 0.), b = p + vec2(uEyes.y, 0.);
+    p = cmul(a, vec2(b.x, -b.y)) / max(dot(b, b), 1e-6);
+  }
+  if (uSwirl != 0.){
+    float a = uSwirl * share * log(max(length(p), 1e-4));
+    p = cmul(p, vec2(cos(a), sin(a)));
+  }
+
+  float R = max(length(p), 1e-4);
+  float r = uShape == 1 ? R / heartRadius(p) : uShape == 2 ? R / starRadius(p) : R;
+  float l = log(r) * share;
+  float rad = uK * (abs(uCurve) < .004 || uEyes.x < 0. ? l : (exp(uCurve * l) - 1.) / uCurve);
+
+  // The angle has a seam, so its gradient comes from p, which has none.
+  float turn = uArms / (2. * PI);
+  vec2 px1 = dFdx(p), py1 = dFdy(p);
+  vec2 g = vec2(dFdx(rad), dFdy(rad)) + turn * vec2(p.x * px1.y - p.y * px1.x, p.x * py1.y - p.y * py1.x) / (R * R);
   float px = length(g);
   float w = clamp(px * .75 + uSoft * .3 * mix(1., Q, uSoftGrow), 1e-5, .5);
   float x = fract(rad + turn * atan(p.y, p.x) - uPhase);
 
-  vec4 c = paint(x, w, uCB, uEB, uNB);
+  float first, firstOld;
+  vec4 c = paint(x, w, uCB, uEB, uNB, first);
   if (uWipe.z >= 0.){
     float inside = 1. - smoothstep(uWipe.z - .12, uWipe.z, distance(q, uWipe.xy));
-    c = mix(paint(x, w, uCA, uEA, uNA), c, inside);
+    c = mix(paint(x, w, uCA, uEA, uNA, firstOld), c, inside);
+    first = mix(firstOld, first, inside);
   }
   vec3 col = c.rgb;
 
-  float light = -dot(g / max(px, 1e-6), uLight) * cos(3.14159265 * c.a);
+  float light = -dot(g / max(px, 1e-6), uLight) * cos(PI * c.a);
   float relief = uRelief * (1. - smoothstep(.12, .45, px)) * (1. - uSoft * .6);
   col *= max(0., 1. + .8 * relief * light);
   col += pow(max(light, 0.), uShine.y) * relief * uShine.x * (col + .04);
 
-  float edge = max(fwidth(r), 1e-4) + uSoft * uCore * .5;
-  if (uCore > 0.) col = mix(uCoreC, col, smoothstep(uCore - edge, uCore + edge, r));
+  if (uCore > 0.){
+    float rc = exp(l), edge = max(fwidth(rc), 1e-4) + uSoft * uCore * .5;
+    col = mix(uCoreC, col, smoothstep(uCore - edge, uCore + edge, rc));
+  }
   col = mix(col, uVigC, clamp(uVig * smoothstep(uVigStart, uVigStart + 1.75, Q), 0., 1.));
 
   col = clamp(col, 0., 1.);
@@ -78,7 +121,116 @@ void main(){
   col = mix(vec3(dot(col, vec3(.2126, .7152, .0722))), col, uGrade.x) * uGrade.y;
   col = (col - .5) * uGrade.z + .5;
   float noise = fract(sin(dot(gl_FragCoord.xy + uSeed, vec2(12.9898, 78.233))) * 43758.5453) - .5;
-  o = vec4(clamp(col + noise * (1. / 255. + uGrain * .5), 0., 1.), 1.);
+  o = vec4(clamp(col + noise * (1. / 255. + uGrain * .5), 0., 1.), clamp(first, 0., 1.));
+}`;
+
+/* ---------- mixing ----------
+   Lays one painted layer over what is below it. The bottom pattern's first band stays in alpha. */
+const BLENDS = {
+  difference: 'Difference', blend: 'See-through', multiply: 'Multiply', screen: 'Screen', overlay: 'Overlay',
+  lighten: 'Lighter wins', darken: 'Darker wins', add: 'Add light', colour: 'Colour only',
+};
+const AREAS = {
+  all: 'Everywhere', centre: 'Inside a circle', outside: 'Outside a circle', ring: 'In a ring', slices: 'In slices',
+  bands: 'Inside the bottom band 1', dark: 'In the dark parts', light: 'In the light parts',
+};
+const COMP = `#version 300 es
+precision highp float;
+out vec4 o;
+uniform vec2 uRes;
+uniform sampler2D uBelow, uLayer;
+uniform int uMode, uArea;
+uniform float uAmount, uGlass;
+uniform vec4 uPlace; // reach, softness, slices, angle
+const vec3 LUM = vec3(.2126, .7152, .0722);
+void main(){
+  vec2 uv = gl_FragCoord.xy / uRes;
+  float m = min(uRes.x, uRes.y);
+  vec2 q = (2. * gl_FragCoord.xy - uRes) / m;
+  float d = length(q), px = 2. / m;
+  vec4 below = texture(uBelow, uv);
+  vec3 a = below.rgb;
+  vec2 at = uv;
+  if (uGlass != 0.){
+    // Averaging nearby points rounds the band edges, so the bend is smooth like a lens.
+    float thick = below.a;
+    for (float i = 0.; i < 16.; i++){
+      float t = i * 2.39996, reach = .05 * sqrt((i + .5) / 16.);
+      thick += texture(uBelow, uv + vec2(cos(t), sin(t)) * reach * m / uRes).a;
+    }
+    at += q / max(d, .15) * (thick / 17. - .5) * uGlass * .16 * m / uRes;
+  }
+  vec3 b = texture(uLayer, at).rgb;
+
+  float s = max(uPlace.y * .5, px), k = 1.;
+  if (uArea == 1) k = 1. - smoothstep(uPlace.x - s, uPlace.x + s, d);
+  else if (uArea == 2) k = smoothstep(uPlace.x - s, uPlace.x + s, d);
+  else if (uArea == 3) k = 1. - smoothstep(.22 - min(s, .22), .22 + s, abs(d - uPlace.x));
+  else if (uArea == 4){
+    float t = abs(fract((atan(q.y, q.x) + uPlace.w) / 6.2831853 * uPlace.z) - .5) * 2.;
+    float e = clamp(max(uPlace.y * .5, px * uPlace.z / (3.14159 * max(d, 1e-3))), 0., .5);
+    k = smoothstep(.5 - e, .5 + e, t);
+  }
+  else if (uArea == 5) k = below.a;
+  else if (uArea > 5){
+    k = smoothstep(uPlace.x * .5 - s * .5, uPlace.x * .5 + s * .5, dot(a, LUM));
+    if (uArea == 6) k = 1. - k;
+  }
+
+  vec3 c = b;
+  if (uMode == 0) c = abs(a - b);
+  else if (uMode == 2) c = a * b;
+  else if (uMode == 3) c = 1. - (1. - a) * (1. - b);
+  else if (uMode == 4) c = mix(2. * a * b, 1. - 2. * (1. - a) * (1. - b), step(.5, a));
+  else if (uMode == 5) c = max(a, b);
+  else if (uMode == 6) c = min(a, b);
+  else if (uMode == 7) c = min(a + b, 1.);
+  else if (uMode == 8){
+    float want = dot(a, LUM);
+    c = b + want - dot(b, LUM);
+    float lo = min(c.r, min(c.g, c.b)), hi = max(c.r, max(c.g, c.b));
+    if (lo < 0.) c = want + (c - want) * want / max(want - lo, 1e-4);
+    if (hi > 1.) c = want + (c - want) * (1. - want) / max(hi - want, 1e-4);
+  }
+  o = vec4(mix(a, c, k * uAmount), below.a);
+}`;
+
+/* ---------- effects on the finished picture ---------- */
+const BLUR = `#version 300 es
+precision highp float;
+out vec4 o;
+uniform vec2 uRes, uStep;
+uniform bool uBright;
+uniform sampler2D uScene;
+void main(){
+  vec2 uv = gl_FragCoord.xy / uRes;
+  vec3 sum = vec3(0.); float total = 0.;
+  for (float i = -12.; i < 12.5; i++){
+    float w = exp(-i * i / 32.);
+    vec3 c = texture(uScene, uv + uStep * i).rgb;
+    if (uBright) c *= smoothstep(.35, .95, max(c.r, max(c.g, c.b)));
+    sum += c * w; total += w;
+  }
+  o = vec4(sum / total, 1.);
+}`;
+const POST = `#version 300 es
+precision highp float;
+out vec4 o;
+uniform vec2 uRes;
+uniform float uSplit, uZoom, uBloom;
+uniform sampler2D uScene, uGlow;
+void main(){
+  vec2 uv = gl_FragCoord.xy / uRes, c = uv - .5;
+  float seed = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+  float n = uZoom > 0. ? 24. : 1.;
+  vec3 col = vec3(0.);
+  for (float i = 0.; i < n; i++){
+    float k = 1. - uZoom * .4 * (i + seed) / n;
+    col += vec3(texture(uScene, .5 + c * k).r, texture(uScene, .5 + c * k * (1. - uSplit * .06)).g, texture(uScene, .5 + c * k * (1. - uSplit * .12)).b);
+  }
+  col /= n;
+  if (uBloom > 0.) col = 1. - (1. - col) * (1. - min(texture(uGlow, uv).rgb * uBloom, 1.));
+  o = vec4(clamp(col + (seed - .5) / 255., 0., 1.), 1.);
 }`;
 
 /* Heart outline as radius per angle from "up", measured midway between cleft and tip. */
@@ -135,7 +287,7 @@ function hsvToHex(h, s, v) {
 /* ---------- animated values ----------
    Any object may carry mods: { key: { to, sec, wave, shift, duty } }. The value travels from its base to `to` and back. */
 const WAVES = { smooth: 'Smooth', straight: 'Straight', blink: 'Blink', ramp: 'Ramp, then jump', random: 'Random' };
-const WHOLE = new Set(['arms']);
+const WHOLE = new Set(['arms', 'points', 'fold', 'wobbleCount', 'slices']);
 function waveAt(m, t, loop) {
   const count = loop ? Math.max(1, Math.round(loop / m.sec)) : 0;
   const x = t / (loop ? loop / count : m.sec) + m.shift, f = x - Math.floor(x);
@@ -169,6 +321,7 @@ function resolveLook(l, t, loop) {
   return { ...out, bands: l.bands.map(b => resolve(b, t, loop)) };
 }
 
+const SHAPES = { spiral: 0, heart: 1, wide: 0, star: 2 };
 class PatternRenderer {
   constructor() {
     this.canvas = document.createElement('canvas');
@@ -179,32 +332,75 @@ class PatternRenderer {
     this.canvas.addEventListener('webglcontextrestored', () => this.init());
   }
   init() {
-    const gl = this.gl, prog = gl.createProgram();
-    for (const [type, src] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, FRAG]]) {
-      const s = gl.createShader(type);
-      gl.shaderSource(s, src); gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
-      gl.attachShader(prog, s);
-    }
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
-    gl.useProgram(prog);
+    const gl = this.gl;
+    this.programs = {}; this.textures = {}; this.heartKey = '';
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    const a = gl.getAttribLocation(prog, 'a');
-    gl.enableVertexAttribArray(a);
-    gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    // Unit 0 always holds the heart outline; painted layers use the other units.
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
     for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
-    this.heartKey = '';
-    this.loc = {};
-    this.u = name => (this.loc[name] ??= gl.getUniformLocation(prog, name));
+    this.use('pattern', FRAG);
   }
+  /* Switches to a program, compiled on first use. Afterwards this.u(name) finds its uniforms. */
+  use(name, frag) {
+    const gl = this.gl;
+    let p = this.programs[name];
+    if (!p) {
+      const prog = gl.createProgram();
+      for (const [type, src] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, frag]]) {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src); gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+        gl.attachShader(prog, s);
+      }
+      gl.bindAttribLocation(prog, 0, 'a');
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+      const loc = {};
+      p = this.programs[name] = { prog, u: key => (loc[key] ??= gl.getUniformLocation(prog, key)) };
+    }
+    gl.useProgram(p.prog);
+    this.u = p.u;
+  }
+  /* Draws the next pass into a named texture, or onto the canvas when the name is null. */
+  target(name, w, h) {
+    const gl = this.gl;
+    if (name) {
+      let t = this.textures[name];
+      if (!t || t.w !== w || t.h !== h) {
+        t ??= this.textures[name] = { tex: gl.createTexture(), fb: gl.createFramebuffer() };
+        t.w = w; t.h = h;
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_2D, t.tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR);
+        for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.MIRRORED_REPEAT);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
+    } else gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, w, h);
+    gl.uniform2f(this.u('uRes'), w, h);
+  }
+  read(uniform, name, unit) {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, this.textures[name].tex);
+    gl.uniform1i(this.u(uniform), unit);
+  }
+  fill() { this.gl.drawArrays(this.gl.TRIANGLES, 0, 3); }
+  size(w, h) { if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; } }
   heart(l) {
     const key = [l.hWidth, l.hLobe, l.hCleft, l.hBelly, l.hTip].join();
     if (key === this.heartKey) return;
     this.heartKey = key;
     const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE0);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, HEART_N, 1, 0, gl.RED, gl.FLOAT, heartTable(l));
   }
   bands(suffix, bands, hueShift) {
@@ -221,21 +417,26 @@ class PatternRenderer {
     gl.uniform1fv(this.u('uE' + suffix), edge);
     gl.uniform1i(this.u('uN' + suffix), bands.length);
   }
-  /* l: resolved look. clock: { phase, breath (-1..1), drift, turn (turns), all (s) }. wipe: { from: bands, x, y, r } or null */
-  draw(w, h, pattern, l, clock, wipe) {
+  /* A layer is { pattern, l, clock, wipe, mix }. l: resolved look.
+     clock: { phase, breath (-1..1), drift, turn (turns), zoom (factor), ripple, wobble, all (s) }. wipe: { from: bands, x, y, r } or null */
+  paint(target, w, h, { pattern, l, clock, wipe }) {
     const gl = this.gl, min = Math.min(w, h), rad = Math.PI / 180;
-    if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
-    gl.viewport(0, 0, w, h);
+    this.use('pattern', FRAG);
+    this.target(target, w, h);
     const f = (name, v) => gl.uniform1f(this.u(name), v);
-    gl.uniform2f(this.u('uRes'), w, h);
-    gl.uniform1i(this.u('uIsHeart'), pattern === 'heart' ? 1 : 0);
+    gl.uniform1i(this.u('uShape'), SHAPES[pattern]);
     this.heart(l);
     const a = l.angle * rad + clock.turn * 2 * Math.PI, c = Math.cos(a), s = Math.sin(a);
-    const z = Math.max(.01, l.zoom * (1 + l.breathZoom * clock.breath)), sx = (l.mirror ? -1 : 1) / l.stretch;
+    const z = Math.max(.001, l.zoom * clock.zoom * (1 + l.breathZoom * clock.breath)), sx = (l.mirror ? -1 : 1) / l.stretch;
     gl.uniformMatrix2fv(this.u('uMap'), false, [c * sx / z, s / z, -s * sx / z, c / z]);
     gl.uniform2f(this.u('uCenter'), l.x * 2 * w / min, l.y * 2 * h / min);
     gl.uniform2f(this.u('uLight'), Math.sin(l.light * rad), Math.cos(l.light * rad));
     gl.uniform2f(this.u('uShine'), l.shine, l.shineSize);
+    f('uFold', l.fold); f('uSwirl', l.swirl);
+    gl.uniform3f(this.u('uStar'), l.points, Math.cos(Math.PI / l.points) * (1 - l.tip), l.petal);
+    gl.uniform3f(this.u('uRipple'), l.ripple, l.rippleCount, clock.ripple % 1);
+    gl.uniform3f(this.u('uWobble'), l.wobble, l.wobbleCount, clock.wobble % 1);
+    gl.uniform2f(this.u('uEyes'), l.eyes === 'pair' ? -1 : +l.eyes, l.eyeGap);
     f('uArms', l.arms);
     f('uK', l.density * (1 + l.depth * clock.breath));
     f('uCurve', l.curve);
@@ -252,7 +453,50 @@ class PatternRenderer {
     this.bands('B', l.bands, hue);
     this.bands('A', wipe ? wipe.from : l.bands, hue);
     gl.uniform3f(this.u('uWipe'), wipe ? wipe.x : 0, wipe ? wipe.y : 0, wipe ? wipe.r : -1);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    this.fill();
+  }
+  /* layers: bottom first. fx: resolved { split, zoomBlur, bloom, bloomSize }. */
+  draw(w, h, layers, fx = {}) {
+    const gl = this.gl, over = layers.slice(1).filter(x => x.mix.amount > 0), plain = !(fx.split > 0 || fx.zoomBlur > 0 || fx.bloom > 0);
+    this.size(w, h);
+    if (!over.length && plain) { this.paint(null, w, h, layers[0]); return this.canvas; }
+    let below = 'a', next = 'b';
+    this.paint(below, w, h, layers[0]);
+    over.forEach((x, i) => {
+      const m = x.mix;
+      this.paint('layer', w, h, x);
+      this.use('mix', COMP);
+      this.target(plain && i === over.length - 1 ? null : next, w, h);
+      this.read('uBelow', below, 1); this.read('uLayer', 'layer', 2);
+      gl.uniform1i(this.u('uMode'), Object.keys(BLENDS).indexOf(m.mode));
+      gl.uniform1i(this.u('uArea'), Object.keys(AREAS).indexOf(m.area));
+      gl.uniform1f(this.u('uAmount'), m.amount);
+      gl.uniform1f(this.u('uGlass'), m.glass);
+      gl.uniform4f(this.u('uPlace'), m.reach, m.edge, m.slices, m.areaTurn * Math.PI / 180);
+      this.fill();
+      [below, next] = [next, below];
+    });
+    if (!plain) {
+      if (fx.bloom > 0) {
+        const bw = Math.max(1, Math.round(w / 4)), bh = Math.max(1, Math.round(h / 4)), reach = fx.bloomSize * .012 * Math.min(w, h);
+        this.use('blur', BLUR);
+        for (const [to, from, x, y] of [['glow1', below, reach / w, 0], ['glow2', 'glow1', 0, reach / h]]) {
+          this.target(to, bw, bh);
+          this.read('uScene', from, 1);
+          gl.uniform2f(this.u('uStep'), x, y);
+          gl.uniform1i(this.u('uBright'), to === 'glow1' ? 1 : 0);
+          this.fill();
+        }
+      }
+      this.use('post', POST);
+      this.target(null, w, h);
+      this.read('uScene', below, 1);
+      if (fx.bloom > 0) this.read('uGlow', 'glow2', 2); else gl.uniform1i(this.u('uGlow'), 1);
+      gl.uniform1f(this.u('uSplit'), Math.max(0, fx.split));
+      gl.uniform1f(this.u('uZoom'), Math.max(0, fx.zoomBlur));
+      gl.uniform1f(this.u('uBloom'), Math.max(0, fx.bloom));
+      this.fill();
+    }
     return this.canvas;
   }
 }

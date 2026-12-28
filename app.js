@@ -34,6 +34,18 @@ const LOOK = {
   hCleft: ['Cleft height', .4, 1.1, .01, { ...PCT, hard: [.1, 3] }],
   hBelly: ['Roundness', .1, 1.1, .01, { ...PCT, hard: [.02, 2] }],
   hTip: ['Tip length', .6, 1.6, .01, { ...PCT, hard: [.2, 4] }],
+  points: ['Points', 3, 16, 1, { hard: [2, 60] }],
+  tip: ['Point depth', 0, .9, .01, { ...PCT, hard: [-1, .98] }],
+  petal: ['Rounded', 0, 1, .01, { ...PCT, hard: [0, 2] }],
+  eyeGap: ['Distance between centres', .1, 1.5, .01, { ...PCT, hard: [.02, 5] }],
+  swirl: ['Swirl', -3, 3, .02, { hard: [-20, 20] }],
+  fold: ['Mirror slices', 0, 24, 1, { hard: [0, 120] }],
+  ripple: ['Ripple', 0, 1, .01, { ...PCT, hard: [-4, 4] }],
+  rippleCount: ['Ripple count', .5, 12, .1, { hard: [0, 60] }],
+  rippleSpeed: ['Ripple speed', -2, 2, .05, { unit: '/s', hard: [-20, 20] }],
+  wobble: ['Wobble', 0, 1, .01, { ...PCT, hard: [-2.4, 2.4] }],
+  wobbleCount: ['Wobble count', 1, 16, 1, { hard: [0, 60] }],
+  wobbleSpeed: ['Wobble speed', -2, 2, .05, { unit: '/s', hard: [-20, 20] }],
   soft: ['Soft edges', 0, 1, .01, { ...PCT, hard: [0, 2] }],
   softGrow: ['Softer toward the rim', 0, 1, .01, { ...PCT, hard: [0, 5] }],
   relief: ['Relief', 0, 1, .01, { ...PCT, hard: [0, 4] }],
@@ -50,6 +62,9 @@ const LOOK = {
   contrast: ['Contrast', 0, 2, .01, { ...PCT, hard: [0, 10] }],
   drift: ['Colour drift', 0, 30, .5, { unit: '/min', hard: [-600, 600] }],
   flow: ['Spin', -2, 2, .05, { unit: '/s', hard: [-20, 20] }],
+  far: ['How far it goes', -10, 10, .1, { hard: [-1000, 1000] }],
+  farTurn: ['Rotate on the way', -720, 720, 5, { ...DEG, hard: [-36000, 36000] }],
+  farZoom: ['Zoom on the way', .2, 5, .05, { unit: '×', hard: [.01, 100] }],
   turn: ['Rotate the whole picture', -90, 90, 1, { unit: '°/s', hard: [-3600, 3600] }],
   depth: ['Breathing depth', 0, .9, .01, { ...PCT, hard: [-3, 3] }],
   breathZoom: ['Size with the breath', 0, .8, .01, { ...PCT, hard: [-.95, .95] }],
@@ -94,16 +109,34 @@ const STYLE = {
   cursorOff: ['Cursor hidden for', 0, 2, .01, { ...SEC, hard: [0, 60], anim: false }],
   cursorWidth: ['Cursor width', .01, .3, .005, { ...PCT, hard: [0, 3] }],
 };
+const MIX = {
+  amount: ['Strength', 0, 1, .01, { ...PCT, to: 0 }],
+  reach: ['Area size', 0, 2, .01, { ...PCT, hard: [0, 10] }],
+  edge: ['Area softness', 0, 1, .01, { ...PCT, hard: [0, 4] }],
+  slices: ['Slices', 1, 24, 1, { hard: [1, 120] }],
+  areaTurn: ['Turn the area', -180, 180, 1, { ...DEG, hard: [-36000, 36000] }],
+  glass: ['Glass bend', -1, 1, .01, { ...PCT, hard: [-10, 10] }],
+};
+const FX = {
+  bloom: ['Glow', 0, 1, .01, { ...PCT, hard: [0, 4] }],
+  bloomSize: ['Glow size', .05, 1.5, .01, { ...PCT, hard: [.01, 4] }],
+  split: ['Colour split', 0, 1, .01, { ...PCT, hard: [0, 8] }],
+  zoomBlur: ['Zoom blur', 0, 1, .01, { ...PCT, hard: [0, 2.4] }],
+};
 const COLOURS = {
   coreColor: 'Dot colour', vigColor: 'Corner colour', color: 'Word colour', outlineColor: 'Outline colour', glowColor: 'Shadow or glow colour',
   boxFill: 'Box colour', boxBorderColor: 'Border colour', boxColor: 'Answer colour', c: 'Band colour',
 };
-const nameOf = key => COLOURS[key] || (LOOK[key] || STYLE[key] || ['Band width'])[0];
+const nameOf = key => COLOURS[key] || (LOOK[key] || STYLE[key] || MIX[key] || FX[key] || ['Band width'])[0];
 const MOVES = { snap: 'Snap', fade: 'Fade', zoom: 'Zoom', up: 'Rise', down: 'Drop', left: 'Slide left', right: 'Slide right', spin: 'Spin' };
 
 /* ---------- state ---------- */
 const KEY = 'midasspiral.v1';
-const PATTERNS = { spiral: 'Spiral', heart: 'Hearts', wide: 'Whirl' };
+const TRAVEL = { one: 'One way', both: 'Go and return', forever: 'Forever' };
+const PATTERNS = { spiral: 'Spiral', heart: 'Hearts', wide: 'Whirl', star: 'Star' };
+const EYES = { 1: 'One', 2: 'Two', 3: 'Three', 4: 'Four', 5: 'Five', 6: 'Six', pair: 'Two, one flows into the other' };
+const MAX_LAYERS = 4;
+const layerDefaults = () => ({ mode: 'difference', amount: 1, area: 'all', reach: .6, edge: .1, slices: 6, areaTurn: 0, glass: 0 });
 const FRAMES = { '9:16': 9 / 16, '4:5': 4 / 5, '1:1': 1, '16:9': 16 / 9, Custom: 0 };
 const bandsOf = colours => colours.map(c => ({ c, w: 1 }));
 const PALETTES = {
@@ -128,15 +161,19 @@ function defaults() {
     soft: .05, softGrow: 0, relief: 0, light: 326, shine: .55, shineSize: 7,
     core: 0, coreColor: '#000000', vignette: .15, vigStart: .35, vigColor: '#000000', grain: 0,
     hue: 0, sat: 1, bright: 1, contrast: 1, drift: 0, turn: 0, breathZoom: 0,
+    points: 5, tip: .4, petal: 0, eyes: '1', eyeGap: .6, swirl: 0, fold: 0, ripple: 0, rippleCount: 4, rippleSpeed: .3, wobble: 0, wobbleCount: 5, wobbleSpeed: .2,
+    travel: 'one', far: 2, farTurn: 0, farZoom: 1, trip: { in: 5, hold: 0, out: 5, rest: 0, ease: 'smooth' },
   };
   return {
     pattern: 'spiral', frame: '9:16', custom: { w: 1080, h: 1350 },
     ex: { runs: 1, seconds: 12, loop: true, short: 1080, fps: 60, mbps: 12 },
     looks: {
-      spiral: { ...base, bands: bandsOf(PALETTES.Midas), relief: .45, arms: 2, density: 2.4, curve: .6, flow: .35, depth: .4, breath: { in: 2.1, hold: 0, out: 2.1, rest: 0, ease: 'smooth' } },
-      heart: { ...base, bands: bandsOf(PALETTES.Peony), arms: 0, density: 1.3, curve: .1, flow: .3, depth: .2, breath: { in: 2.1, hold: 0, out: 2.1, rest: 0, ease: 'smooth' } },
-      wide: { ...base, bands: bandsOf(PALETTES.Lagoon), arms: 2, density: .75, curve: 0, flow: .35, depth: .45, breath: { in: 2, hold: 0, out: 2, rest: 0, ease: 'smooth' } },
+      spiral: { ...structuredClone(base), bands: bandsOf(PALETTES.Midas), relief: .45, arms: 2, density: 2.4, curve: .6, flow: .35, depth: .4, breath: { in: 2.1, hold: 0, out: 2.1, rest: 0, ease: 'smooth' } },
+      heart: { ...structuredClone(base), bands: bandsOf(PALETTES.Peony), arms: 0, density: 1.3, curve: .1, flow: .3, depth: .2, breath: { in: 2.1, hold: 0, out: 2.1, rest: 0, ease: 'smooth' } },
+      wide: { ...structuredClone(base), bands: bandsOf(PALETTES.Lagoon), arms: 2, density: .75, curve: 0, flow: .35, depth: .45, breath: { in: 2, hold: 0, out: 2, rest: 0, ease: 'smooth' } },
+      star: { ...structuredClone(base), bands: bandsOf(PALETTES.Orchid), relief: .4, arms: 1, density: 1.7, curve: .35, swirl: .5, flow: .35, depth: .25, breath: { in: 2.1, hold: 0, out: 2.1, rest: 0, ease: 'smooth' } },
     },
+    mix: [], fx: { bloom: 0, bloomSize: .5, split: 0, zoomBlur: 0 },
     words: {
       on: true, lead: 0,
       items: [newMessage('Welcome back.'), newMessage('Follow the spiral'), newMessage('Breathe in, breathe out', 2), newMessage('I am calm', 3.5, .5, true)],
@@ -169,7 +206,13 @@ function normalise(s) {
     if (w.enter === 'swell') Object.assign(st, { in: 'zoom', out: 'zoom', zoomFrom: .82, grow: .05 });
     for (const k of ['font', 'size', 'color', 'outline', 'outlineColor', 'enter']) delete w[k];
   }
+  for (const l of Object.values(s.looks)) if (l.trip && 'on' in l.trip) { l.travel ??= l.trip.on ? 'both' : 'one'; delete l.trip.on; }
   fill(s, d);
+  for (const m of s.mix) {
+    fill(m, layerDefaults());
+    for (const k in m.looks) fill(m.looks[k], d.looks[k]);
+    m.looks[m.pattern] ??= d.looks[m.pattern];
+  }
   for (const m of w.items) { fill(m, newMessage('')); if (m.own) fill(m.own, d.words.style); }
   if (!(s.frame in FRAMES)) s.frame = '9:16';
   return s;
@@ -177,14 +220,18 @@ function normalise(s) {
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY));
-    if (s && s.looks && Object.keys(PATTERNS).every(k => s.looks[k]) && s.words) return normalise(s);
+    if (s && s.looks && ['spiral', 'heart', 'wide'].every(k => s.looks[k]) && s.words) return normalise(s);
   } catch { /* unreadable save: start fresh */ }
   return defaults();
 }
 let S = load();
 let tab = 'Colour', band = 0, msg = 0, playing = !matchMedia('(prefers-reduced-motion: reduce)').matches;
 const calm = !playing;
-const look = () => S.looks[S.pattern];
+/* Pattern 0 is the bottom one, kept in S itself; S.mix holds the ones laid over it. The tabs edit the chosen layer. */
+let layer = 0;
+const owner = () => S.mix[layer - 1] || S;
+const look = () => owner().looks[owner().pattern];
+const patternNow = () => owner().pattern;
 const styleNow = () => S.words.items[msg]?.own || S.words.style;
 
 /* Undo keeps whole snapshots; edits closer than 500 ms count as one step. */
@@ -226,14 +273,26 @@ function loadFonts() {
 }
 
 /* ---------- flash safety: warn, never block ---------- */
-function flashRisk() {
-  const l = look(), b = l.breath, limit = 1 / 3;
-  const fast = o => Object.values(o.mods || {}).some(m => m.sec < limit);
-  const top = k => Math.max(Math.abs(l[k]), Math.abs(l.mods?.[k]?.to ?? 0));
-  const swing = top('density') * top('depth') * Math.PI / Math.min(b.in, b.out) * .6;
-  const passes = (top('flow') + top('turn') / 360 * top('arms') + swing) * Math.floor(l.bands.length / 2);
-  const words = S.words.on && S.words.items.some(m => { const s = m.own || S.words.style; return fast(s) || (s.blink && s.blinkOn + s.blinkOff < limit); });
-  return passes > 3 || fast(l) || l.bands.some(fast) || words;
+const EASE_PEAK = { smooth: Math.PI / 2, straight: 1, soft: 3, sharp: 3, spring: 4.7 }; // fastest moment against the average
+/* Values that do nothing in the current way of travelling. */
+const idle = (l, key) => (l.travel === 'both' ? key === 'flow' : ['far', 'farTurn', 'farZoom'].includes(key))
+  || (l.travel === 'forever' && ['depth', 'breathZoom'].includes(key));
+function flashRisk(s = S) {
+  const limit = 1 / 3;
+  const fast = (o, l) => Object.entries(o.mods || {}).some(([key, m]) => m.sec < limit && !(l && idle(l, key)));
+  let passes = 0, quick = fast(s.fx);
+  for (const { look: l, mix } of stack(s)) {
+    const top = k => Math.max(Math.abs(l[k]), Math.abs(l.mods?.[k]?.to ?? 0));
+    const b = l.breath, t = l.trip, away = Math.max(...[l.farZoom, l.mods?.farZoom?.to ?? 1].map(z => Math.abs(Math.log(z))));
+    const swing = l.travel === 'forever' ? 0 : top('density') * top('depth') * Math.PI / Math.min(b.in, b.out) * .6;
+    const travel = l.travel === 'both' ? (top('far') + top('farTurn') / 360 * top('arms') + away * top('density')) * EASE_PEAK[t.ease] / Math.min(t.in, t.out) : top('flow');
+    const waves = 2 * Math.PI * top('density') * (.35 * top('ripple') * top('rippleSpeed') + .4 * top('wobble') * top('wobbleSpeed'));
+    const share = mix ? Math.min(1, Math.max(mix.amount, mix.mods?.amount?.to ?? 0)) : 1;
+    passes += share * (travel + top('turn') / 360 * top('arms') + swing + waves) * Math.floor(l.bands.length / 2);
+    quick ||= fast(l, l) || l.bands.some(x => fast(x)) || (!!mix && fast(mix));
+  }
+  const words = s.words?.on && s.words.items.some(m => { const st = m.own || s.words.style; return fast(st) || (st.blink && st.blinkOn + st.blinkOff < limit); });
+  return passes > 3 || quick || !!words;
 }
 function showRisk() { $('risk').hidden = !flashRisk(); }
 
@@ -245,22 +304,77 @@ catch (e) {
   throw e;
 }
 const view = $('view'), vctx = view.getContext('2d');
-const newClock = () => ({ phase: 0, breath: 0, drift: 0, turn: 0, all: 0 });
+/* mix: the clocks of the layers above, made when needed.
+   swell: how much of the breathing shows, 0..1; null means take it from the look at once. */
+const newClock = () => ({ phase: 0, trip: 0, swell: null, breath: 0, drift: 0, turn: 0, ripple: 0, wobble: 0, all: 0, mix: null });
 const clock = { ...newClock(), words: 0 };
+/* Every layer with its pattern, look and clock, bottom first. */
+const stack = (s = S) => [
+  { pattern: s.pattern, look: s.looks[s.pattern], clock: s === S ? clock : newClock() },
+  ...s.mix.map((mix, i) => ({ pattern: mix.pattern, look: mix.looks[mix.pattern], mix, clock: s === S ? ((clock.mix ??= [])[i] ??= newClock()) : newClock() })),
+];
+const activeClock = () => stack()[layer].clock;
 let wipe = null, rec = null, last = performance.now(), frameNo = 0;
 
+const swellOf = l => (l.travel === 'forever' ? 0 : 1);
 /* Speeds are added up step by step, so changing or animating a speed never makes the picture jump. */
-function step(c, l, dt, fix = {}) {
-  c.phase += (l.flow + (fix.phase || 0)) * dt;
-  c.drift += (l.drift / 60 + (fix.drift || 0)) * dt;
-  c.turn += (l.turn / 360 + (fix.turn || 0)) * dt;
-  c.breath += (1 / breathLength(l.breath) + (fix.breath || 0)) * dt;
+function advance(c, l, dt, D = 0, fix = {}) {
+  if (l.travel === 'both') {
+    // A looped video gets whole round trips, so it ends where it started.
+    const len = breathLength(l.trip);
+    c.trip += dt / (D ? D / Math.max(1, Math.round(D / len)) : len);
+  } else c.phase += l.flow * dt;
+  const swell = swellOf(l);
+  c.swell = c.swell === null ? swell : c.swell + clamp(swell - c.swell, -dt, dt); // fades over a second
+  c.drift += l.drift / 60 * dt;
+  c.turn += l.turn / 360 * dt;
+  c.ripple += l.rippleSpeed * dt;
+  c.wobble += l.wobbleSpeed * dt;
+  c.breath += dt / breathLength(l.breath);
+  for (const k in fix) c[k] += fix[k] * dt;
   c.all += dt;
 }
-const drawClock = (c, l) => ({ ...c, breath: breathAt(l.breath, c.breath) });
+/* For the main clock this moves the whole stack, so all layers stay in time, in videos too. */
+function step(c, l, dt) {
+  if (c !== clock) return advance(c, l, dt);
+  const D = rec?.loop || 0, all = stack(), fixes = D ? (rec.fixes ??= all.map(x => loopFixes(x, D))) : [];
+  all.forEach((x, i) => advance(x.clock, resolveLook(x.look, x.clock.all, D), dt, D, fixes[i]));
+}
+/* A loop is seamless when every motion completes whole cycles. This finds the small speed corrections that make it so. */
+function loopFixes({ pattern, look: l }, D) {
+  const n = Math.max(1, Math.round(D * S.ex.fps)), sum = newClock();
+  for (let i = 0; i < n; i++) advance(sum, resolveLook(l, i * D / n, D), D / n, D);
+  const whole = (v, key) => l.mods?.[key] ? Math.round(v) : v ? Math.sign(v) * Math.max(1, Math.round(Math.abs(v))) : 0;
+  const same = symmetry(pattern, l), fix = (key, value, k = 1) => (whole(sum[key] * k, value) / k - sum[key]) / D;
+  return {
+    phase: fix('phase', 'flow'), drift: fix('drift', 'drift'), turn: fix('turn', 'turn', same),
+    ripple: fix('ripple', 'rippleSpeed'), wobble: fix('wobble', 'wobbleSpeed'), breath: fix('breath', 'breath'),
+  };
+}
+/* How many times a pattern looks the same during one full turn. */
+function symmetry(pattern, l) {
+  const gcd = (a, b) => (b ? gcd(b, a % b) : Math.abs(a));
+  if (l.stretch !== 1 || ['stretch', 'arms', 'points', 'fold', 'wobble', 'wobbleCount'].some(k => l.mods?.[k])) return 1;
+  if (l.fold > 1) return l.fold;
+  let n = l.eyes === 'pair' ? 1 : +l.eyes > 1 ? +l.eyes : pattern === 'heart' ? 1 : pattern === 'star' ? gcd(l.points, l.arms) : l.arms;
+  if (l.wobble) n = gcd(n, l.wobbleCount);
+  return Math.max(1, n);
+}
+function drawClock(c, l) {
+  const out = { ...c, breath: breathAt(l.breath, c.breath) * (c.swell ?? swellOf(l)), zoom: 1 };
+  if (l.travel === 'both') {
+    const k = (breathAt(l.trip, c.trip) + 1) / 2; // 0 at the start, 1 at the far end
+    out.phase += l.far * k; out.turn += l.farTurn / 360 * k; out.zoom = l.farZoom ** k;
+  }
+  return out;
+}
 function compose(ctx, W, H) {
-  const l = resolveLook(look(), clock.all, rec?.loop);
-  ctx.drawImage(stageGl.draw(W, H, S.pattern, l, drawClock(clock, l), wipe), 0, 0);
+  const D = rec?.loop;
+  const layers = stack().map(({ pattern, look: own, clock: c, mix }, i) => {
+    const l = resolveLook(own, c.all, D);
+    return { pattern, l, clock: drawClock(c, l), wipe: wipe?.layer === i ? wipe : null, mix: mix && resolve(mix, clock.all, D) };
+  });
+  ctx.drawImage(stageGl.draw(W, H, layers, resolve(S.fx, clock.all, D)), 0, 0);
   drawWords(ctx, W, H, S.words, clock.words);
 }
 const frameRatio = () => FRAMES[S.frame] || S.custom.w / S.custom.h;
@@ -281,7 +395,7 @@ function tick(now) {
   last = now;
   if (rec) return rec.recorder ? recordFrame(now) : undefined;
   if (playing) {
-    step(clock, resolveLook(look(), clock.all), dt);
+    step(clock, null, dt);
     const total = wordsLength(S.words);
     clock.words = total ? (clock.words + dt) % total : 0;
   }
@@ -291,18 +405,20 @@ function tick(now) {
   syncTime();
 }
 function drawThumbs(dt) {
-  const paint = frameNo++ % 4 === 0;
+  const paint = frameNo++ % 4 === 0, looks = owner().looks, now = activeClock();
+  const small = (ctx, pattern, l, c) => { l = resolveLook(l, c.all); ctx.drawImage(thumbGl.draw(180, 180, [{ pattern, l, clock: drawClock(c, l) }]), 0, 0); };
   for (const [key, t] of Object.entries(thumbs)) {
-    const c = key === S.pattern ? clock : t.clock, l = resolveLook(S.looks[key], c.all);
-    if (c !== clock) step(c, l, dt);
-    if (paint) t.ctx.drawImage(thumbGl.draw(180, 180, key, l, drawClock(c, l), null), 0, 0);
+    const l = looks[key] || S.looks[key], c = key === patternNow() ? now : t.clock;
+    if (c !== now) step(c, resolveLook(l, c.all), dt);
+    if (paint) small(t.ctx, key, l, c);
   }
+  if (paint && S.mix.length) stack().forEach((x, i) => chips[i] && small(chips[i], x.pattern, x.look, x.clock));
 }
 
 /* ---------- colour changes spread outward from a point ---------- */
 function setBands(bands, x = 0, y = 0) {
   const l = look();
-  if (!calm) wipe = { from: l.bands, x, y, r: 0 };
+  if (!calm) wipe = { from: l.bands, x, y, r: 0, layer };
   l.bands = bands;
   band = clamp(band, 0, bands.length - 1);
   changed();
@@ -404,8 +520,8 @@ function segmented(node, options, current, pick, label) {
   if (label) { node.setAttribute('role', 'radiogroup'); node.setAttribute('aria-label', label); }
   return node;
 }
-function choose(label, obj, key, options, after) {
-  const s = el('select', { id: 'c-' + key, onchange: e => { obj[key] = e.target.value; changed(); after?.(); } },
+function choose(label, obj, key, options, after, id = 'c-' + key) {
+  const s = el('select', { id, onchange: e => { obj[key] = e.target.value; changed(); after?.(); } },
     ...Object.entries(options).map(([v, name]) => el('option', { value: v }, name)));
   s.value = obj[key];
   return el('label', { class: 'pick' }, label, s);
@@ -536,28 +652,44 @@ function colourTab() {
 }
 
 /* ---------- shape tab ---------- */
+const OUTLINES = { Star: [5, .4, 0], Flower: [6, .45, 1], Triangle: [3, 0, 0], Square: [4, 0, 0], Hexagon: [6, 0, 0], Burst: [12, .6, 0] };
 function shapeTab() {
-  const l = look(), heart = S.pattern === 'heart';
+  const l = look(), o = owner(), pattern = o.pattern;
+  const few = label => slider(label, l, 'arms', 0, 6, 1, LOOK.arms[4]);
   return [
     group('Pattern', [
-      heart ? slider('Twist', l, 'arms', 0, 6, 1, LOOK.arms[4]) : lookCtl('arms'),
-      ...['density', 'curve', 'zoom'].map(k => lookCtl(k)),
+      pattern === 'heart' ? few('Twist') : pattern === 'star' ? few('Arms') : lookCtl('arms'),
+      ...['density', ...(l.eyes === 'pair' ? [] : ['curve']), 'zoom'].map(k => lookCtl(k)),
     ], true),
-    ...(heart ? [group('Heart outline', ['hWidth', 'hLobe', 'hCleft', 'hBelly', 'hTip'].map(k => lookCtl(k)), true)] : []),
-    group('Edges and light', ['soft', 'softGrow', 'relief', 'light', 'shine', 'shineSize'].map(k => lookCtl(k)), true),
+    ...(pattern === 'heart' ? [group('Heart outline', ['hWidth', 'hLobe', 'hCleft', 'hBelly', 'hTip'].map(k => lookCtl(k)), true)] : []),
+    ...(pattern === 'star' ? [group('Star outline', [
+      el('div', { class: 'three' }, ...Object.entries(OUTLINES).map(([n, [points, tip, petal]]) =>
+        button(n, () => { Object.assign(l, { points, tip, petal }); changed(); renderBody(); }))),
+      ...['points', 'tip', 'petal'].map(k => lookCtl(k)),
+    ], true)] : []),
+    group('Centres', [
+      choose('How many', l, 'eyes', EYES, renderBody),
+      ...(l.eyes === '1' ? [] : [lookCtl('eyeGap')]),
+    ], true),
+    group('Warp', [
+      lookCtl('swirl'), lookCtl('fold'), el('p', { class: 'note' }, 'Mirror slices fold the pattern like a kaleidoscope. 0 is off.'),
+      ...['ripple', 'rippleCount', 'rippleSpeed', 'wobble', 'wobbleCount', 'wobbleSpeed'].map(k => lookCtl(k)),
+    ], true),
+    group('Edges and light', ['soft', 'softGrow', 'relief', 'light', 'shine', 'shineSize'].map(k => lookCtl(k))),
     group('Position', [...['x', 'y', 'angle', 'stretch'].map(k => lookCtl(k)), check('Mirror', l, 'mirror')]),
-    group('Centre, corners and grain', [
+    group('Centre dot, corners and grain', [
       lookCtl('core'), colourCtl(l, 'coreColor'), lookCtl('vignette'), lookCtl('vigStart'), colourCtl(l, 'vigColor'), lookCtl('grain'),
     ]),
-    button(`Reset ${PATTERNS[S.pattern]}`, () => { commit(); S.looks[S.pattern] = defaults().looks[S.pattern]; band = 0; wipe = null; changed(); refresh(); }, { style: 'flex:none' }),
+    button(`Reset ${PATTERNS[pattern]}`, () => { commit(); o.looks[pattern] = defaults().looks[pattern]; band = 0; wipe = null; changed(); refresh(); }, { style: 'flex:none' }),
   ];
 }
 
 /* ---------- motion tab ---------- */
-let breathDot = null;
-function breathEditor(b) {
+let curveDots = [];
+/* Timing editor for a there-and-back movement. `at` names the clock that runs it. */
+function curveEditor(b, at, { title, names, note, presets }) {
   const W = 350, H = 130, top = 28, bot = 102;
-  const g = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'breath', role: 'img', 'aria-label': 'Breathing curve' });
+  const g = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'breath', role: 'img', 'aria-label': title });
   const path = svg('path'), dot = svg('circle', { r: 6, class: 'now' });
   const keys = ['in', 'hold', 'out', 'rest'], pts = keys.map(() => svg('circle', { r: 8, class: 'pt' }));
   g.append(path, dot, ...pts);
@@ -584,7 +716,6 @@ function breathEditor(b) {
       draw(); changed();
     }, () => { span = fit(); draw(); });
   });
-  const names = { in: 'Tighten', hold: 'Hold', out: 'Loosen', rest: 'Rest' };
   const four = el('div', { class: 'four' }, ...keys.map(k => {
     nums[k] = el('input', {
       type: 'number', min: low[k], step: .1, oninput: e => {
@@ -595,21 +726,45 @@ function breathEditor(b) {
     return el('label', {}, names[k], nums[k]);
   }));
   draw();
-  breathDot = () => {
-    const x = clock.breath - Math.floor(clock.breath);
+  curveDots.push(() => {
+    const now = activeClock()[at], x = now - Math.floor(now);
     dot.setAttribute('cx', X(x * breathLength(b))); dot.setAttribute('cy', Y(breathAt(b, x)));
-  };
+  });
   return [g, four,
-    el('p', { class: 'note' }, 'Seconds for each part of the breath. Drag the points or type a number.'),
-    choose('Curve', b, 'ease', EASE_NAMES, draw),
-    el('div', { class: 'row' }, ...Object.entries({ Pulse: [.9, 0, .9, 0], Calm: [4, 0, 6, 0], Box: [4, 4, 4, 4], '4-7-8': [4, 7, 8, 0] }).map(([n, v]) =>
-      button(n, () => { keys.forEach((k, i) => { b[k] = v[i]; }); changed(); renderBody(); })))];
+    el('p', { class: 'note' }, note),
+    choose('Curve', b, 'ease', EASE_NAMES, draw, `c-${at}-ease`),
+    el('div', { class: 'row' }, ...Object.entries(presets).map(([n, v]) =>
+      button(n, () => { keys.forEach((k, i) => { b[k] = v[i]; }); changed(); renderBody(); }, { style: 'flex:auto;white-space:nowrap' })))];
+}
+const breathEditor = b => curveEditor(b, 'breath', {
+  title: 'Breathing curve', names: { in: 'Tighten', hold: 'Hold', out: 'Loosen', rest: 'Rest' },
+  note: 'Seconds for each part of the breath. Drag the points or type a number.',
+  presets: { Pulse: [.9, 0, .9, 0], Calm: [4, 0, 6, 0], Box: [4, 4, 4, 4], '4-7-8': [4, 7, 8, 0] },
+});
+const tripEditor = b => curveEditor(b, 'trip', {
+  title: 'Go and return curve', names: { in: 'Go', hold: 'Stay there', out: 'Return', rest: 'Wait' },
+  note: 'Seconds for each part, repeated without end. A looped video stretches or squeezes this to fit whole round trips.',
+  presets: { Even: [5, 0, 5, 0], 'Slow return': [3, 0, 7, 0], Pauses: [4, 1.5, 4, 1.5], Long: [15, 0, 15, 0] },
+});
+/* Switching keeps colours and rotation where they are. Only "Zoom on the way" snaps back. */
+function setTravel(way) {
+  const l = look();
+  if (l.travel === way) return;
+  const c = activeClock(), { phase, turn } = drawClock(c, resolveLook(l, c.all));
+  Object.assign(c, { phase, turn, trip: 0 });
+  l.travel = way;
+  changed(); renderBody();
 }
 function movingValues() {
-  const l = look(), out = [];
-  const take = (obj, where) => Object.keys(obj.mods || {}).forEach(key => out.push({ obj, key, where }));
-  take(l, PATTERNS[S.pattern]);
-  l.bands.forEach((b, i) => take(b, `Band ${i + 1}`));
+  const out = [], all = stack();
+  const take = (obj, where, l) => Object.keys(obj.mods || {}).forEach(key => { if (!l || !idle(l, key)) out.push({ obj, key, where }); });
+  all.forEach(({ pattern, look: l, mix }, i) => {
+    const name = all.length > 1 ? `${i + 1} ${PATTERNS[pattern]}` : PATTERNS[pattern];
+    take(l, name, l);
+    l.bands.forEach((b, j) => take(b, `${name}, band ${j + 1}`));
+    if (mix) take(mix, name);
+  });
+  take(S.fx, 'Whole picture');
   take(S.words.style, 'Words');
   S.words.items.forEach(m => m.own && take(m.own, m.text || 'Empty'));
   return out;
@@ -617,15 +772,143 @@ function movingValues() {
 function motionTab() {
   const l = look(), list = movingValues();
   return [
-    lookCtl('flow', S.pattern === 'heart' ? 'Flow' : 'Spin'),
-    el('p', { class: 'note' }, 'Colour cycles a second. Below zero runs the other way.'),
+    segmented(el('div', { class: 'seg' }), TRAVEL, l.travel, setTravel, 'Travel'),
+    ...(l.travel === 'both' ? [
+      lookCtl('far'),
+      el('p', { class: 'note' }, 'Colour cycles before it turns back. Below zero sets off the other way.'),
+      lookCtl('farTurn'), lookCtl('farZoom'), ...tripEditor(l.trip),
+    ] : [
+      lookCtl('flow', l.travel === 'forever' ? 'Speed' : patternNow() === 'heart' ? 'Flow' : 'Spin'),
+      el('p', { class: 'note' }, `Colour cycles a second. Below zero runs the other way.${l.travel === 'forever' ? ' It never turns back: breathing is off here, and its settings are kept.' : ''}`),
+    ]),
     lookCtl('turn'),
-    group('Breathing', [lookCtl('depth'), lookCtl('breathZoom'), ...breathEditor(l.breath)], true),
-    group('Values you have animated', list.length ? list.map(({ obj, key, where }) => {
+    ...(l.travel === 'forever' ? [] : [group('Breathing', [lookCtl('depth'), lookCtl('breathZoom'), ...breathEditor(l.breath)], true)]),
+    group('Everything you have animated', list.length ? list.map(({ obj, key, where }) => {
       const m = obj.mods[key];
       return el('div', { class: 'moving' }, el('span', {}, nameOf(key), el('small', {}, `${where}, ${WAVES[m.wave].toLowerCase()}, every ${+m.sec.toFixed(2)} s`)),
         el('button', { type: 'button', class: 'quiet', onclick: () => { delete obj.mods[key]; if (!Object.keys(obj.mods).length) delete obj.mods; changed(); renderBody(); } }, 'Stop'));
     }) : [el('p', { class: 'note' }, 'None yet. Press the wave button beside any value to make it move.')], true),
+  ];
+}
+
+/* ---------- mix tab ---------- */
+/* A scene is { base: [pattern, changes], mix: [[pattern, changes, layer settings]], fx }. `colours` names a palette or lists colours. */
+const waving = (to, sec, wave = 'smooth') => ({ to, sec, wave, shift: 0, duty: .5 });
+const SCENES = {
+  'Star gate': {
+    base: ['star', { colours: 'Midas', arms: 0, points: 6, tip: .4, swirl: .7, density: 1.5, flow: .4, travel: 'forever' }],
+    mix: [['star', { colours: 'Midas', arms: 0, points: 6, tip: .4, swirl: -.7, density: 1.5, flow: .4, travel: 'forever', relief: 0 }, { mode: 'difference' }]],
+    fx: { bloom: .35 },
+  },
+  'Twin suns': { base: ['spiral', { colours: 'Midas', eyes: 'pair', eyeGap: .55, angle: 60, arms: 2, density: 1.7, flow: .4, depth: 0 }], fx: { bloom: .3 } },
+  Weave: {
+    base: ['spiral', { colours: ['#f7c437', '#000000'], arms: 6, density: 1.2, curve: 0, flow: .4, travel: 'forever' }],
+    mix: [['spiral', { colours: ['#a54cff', '#1c0638'], arms: 6, density: 1.2, curve: 0, flow: .4, travel: 'forever', mirror: true }, { mode: 'blend', area: 'dark', reach: .3, edge: 0 }]],
+  },
+  'Rose window': { base: ['star', { colours: 'Lapis', fold: 12, points: 5, tip: .5, arms: 2, swirl: 1.2, density: 1.6, flow: .3, depth: .2 }], fx: { bloom: .25 } },
+  'Love potion': {
+    base: ['heart', { colours: ['#ff4f8b', '#2a0318'], density: 1.2, flow: .35 }],
+    mix: [['spiral', { colours: ['#ffc2d6', '#ff2f77'], arms: 5, density: .6, curve: 0, flow: -.3, relief: 0 }, { mode: 'blend', area: 'bands' }]],
+    fx: { bloom: .3 },
+  },
+  'Black hole': {
+    base: ['wide', { colours: ['#ffb000', '#120202', '#ff5a1f', '#000000'], arms: 3, density: 1.4, curve: 0, flow: -.4, travel: 'forever', core: .16, soft: .25, vignette: .6 }],
+    fx: { bloom: .7, bloomSize: .8, zoomBlur: .25 },
+  },
+  Liquid: { base: ['wide', { colours: 'Lagoon', arms: 1, density: 1.6, curve: .5, flow: .25, ripple: .35, rippleCount: 3, rippleSpeed: .25, wobble: .3, wobbleCount: 4, wobbleSpeed: .15, depth: .15, relief: .5 }], fx: {} },
+  Portal: {
+    base: ['spiral', { colours: 'Bone', arms: 4, density: 2, flow: .4, travel: 'forever', relief: 0 }],
+    mix: [['star', { colours: ['#ff5a1f', '#2a0506', '#ffb000'], points: 5, tip: .4, swirl: .5, flow: -.4 }, { mode: 'blend', area: 'centre', reach: .35, edge: .04, mods: { reach: waving(.95, 6) } }]],
+    fx: { split: .12 },
+  },
+};
+function buildScene({ base, mix = [], fx = {} }) {
+  const d = defaults();
+  const made = ([pattern, { colours, ...rest }]) => ({ ...structuredClone(d.looks[pattern]), ...structuredClone(rest), bands: bandsOf(PALETTES[colours] || colours) });
+  return {
+    pattern: base[0], looks: { [base[0]]: made(base) }, fx: { ...d.fx, ...structuredClone(fx) },
+    mix: mix.map(m => ({ pattern: m[0], looks: { [m[0]]: made(m) }, ...layerDefaults(), ...structuredClone(m[2]) })),
+  };
+}
+function useScene(scene) {
+  commit();
+  S.pattern = scene.pattern; Object.assign(S.looks, scene.looks); S.mix = scene.mix; S.fx = scene.fx;
+  layer = 0; band = 0; wipe = null; clock.mix = null;
+  changed(); refresh();
+}
+/* Random, but only within ranges that look good and stay under the flash limit. */
+function randomScene() {
+  const pick = list => list[Math.random() * list.length | 0], between = (a, b) => a + Math.random() * (b - a), odds = p => Math.random() < p;
+  const one = () => {
+    const pattern = pick(Object.keys(PATTERNS)), star = pattern === 'star', still = odds(.5);
+    return [pattern, {
+      colours: pick(Object.keys(PALETTES)), density: between(.7, 2.4), curve: odds(.5) ? 0 : between(0, .7), flow: between(.2, .5) * (odds(.3) ? -1 : 1), travel: still ? 'forever' : 'one',
+      arms: pattern === 'heart' ? 0 : star ? pick([0, 1, 2, 3]) : pick([1, 2, 3, 4, 6]), relief: odds(.6) ? between(.2, .6) : 0,
+      points: pick([3, 4, 5, 6, 8]), tip: between(0, .6), petal: odds(.4) ? 1 : 0, swirl: star || odds(.3) ? between(-1.2, 1.2) : 0,
+      fold: odds(.25) ? pick([4, 6, 8, 12]) : 0, eyes: odds(.3) ? pick(['2', '3', 'pair']) : '1', eyeGap: between(.4, .8), angle: pick([0, 0, 30, 60, 90]),
+      ripple: odds(.25) ? between(.1, .35) : 0, rippleCount: between(2, 5), wobble: odds(.25) ? between(.1, .3) : 0, wobbleCount: pick([3, 4, 5, 6]),
+    }];
+  };
+  for (let i = 0; i < 40; i++) {
+    const mix = odds(.6) ? [[...one(), { mode: pick(['difference', 'blend', 'screen', 'overlay', 'multiply']), area: pick(['all', 'centre', 'slices', 'bands', 'dark']), slices: pick([3, 4, 6, 8]) }]] : [];
+    if (mix.length && mix[0][2].mode === 'blend' && mix[0][2].area === 'all') mix[0][2].amount = .5;
+    const s = buildScene({ base: one(), mix, fx: { bloom: odds(.5) ? between(.2, .5) : 0, split: odds(.2) ? .15 : 0, zoomBlur: odds(.15) ? .2 : 0 } });
+    if (!flashRisk(s)) return s;
+  }
+  return buildScene(SCENES['Star gate']);
+}
+/* Small pictures of the ready mixes, drawn once. */
+let sceneTiles = null;
+function scenes() {
+  sceneTiles ??= Object.entries(SCENES).map(([name, def]) => {
+    const c = el('canvas', { width: 180, height: 180 }), s = buildScene(def);
+    const layers = stack(s).map(x => {
+      for (let i = 0; i < 45; i++) advance(x.clock, resolveLook(x.look, x.clock.all), 1 / 30);
+      const l = resolveLook(x.look, x.clock.all);
+      return { pattern: x.pattern, l, clock: drawClock(x.clock, l), mix: x.mix && resolve(x.mix, 1.5) };
+    });
+    c.getContext('2d').drawImage(thumbGl.draw(180, 180, layers, s.fx), 0, 0);
+    return el('button', { type: 'button', onclick: () => useScene(buildScene(def)) }, c, name);
+  });
+  return el('div', { class: 'scenes' }, ...sceneTiles);
+}
+const fromTable = (table, obj, key) => { const [name, a, b, st, o] = table[key]; return slider(name, obj, key, a, b, st, o); };
+function addLayer() {
+  commit();
+  // The next pattern along, so the new layer is visibly different from the one below it.
+  const all = Object.keys(PATTERNS), top = S.mix.at(-1) || S, pattern = all[(all.indexOf(top.pattern) + all.length - 1) % all.length];
+  S.mix.push({ pattern, looks: { [pattern]: structuredClone(S.looks[pattern]) }, ...layerDefaults() });
+  layer = S.mix.length; band = 0;
+  changed(); refresh();
+}
+function mixTab() {
+  const m = S.mix[layer - 1], full = S.mix.length + 1 >= MAX_LAYERS;
+  const add = button('Mix in another pattern', addLayer, { disabled: full, style: 'flex:none' });
+  const swap = d => {
+    const i = layer - 1, j = i + d, c = clock.mix;
+    [S.mix[i], S.mix[j]] = [S.mix[j], S.mix[i]]; [c[i], c[j]] = [c[j], c[i]];
+    layer += d; changed(); refresh();
+  };
+  const place = m && [
+    ...(['centre', 'outside', 'ring'].includes(m.area) ? ['reach'] : []), ...(m.area === 'slices' ? ['slices', 'areaTurn'] : []),
+    ...(['all', 'bands', 'dark', 'light'].includes(m.area) ? [] : ['edge']),
+  ];
+  const threshold = m && ['dark', 'light'].includes(m.area);
+  return [
+    ...(m ? [
+      choose('How it mixes', m, 'mode', BLENDS), fromTable(MIX, m, 'amount'),
+      choose('Where it shows', m, 'area', AREAS, renderBody),
+      ...(threshold ? [slider('Brightness limit', m, 'reach', 0, 2, .01, { unit: '%', scale: 50, hard: [0, 2] }), fromTable(MIX, m, 'edge')] : []),
+      ...place.map(k => fromTable(MIX, m, k)),
+      fromTable(MIX, m, 'glass'), el('p', { class: 'note' }, 'Glass bend lets the pattern below distort this one.'),
+      el('div', { class: 'row wrap' },
+        button('Move down', () => swap(-1), { disabled: layer < 2 }), button('Move up', () => swap(1), { disabled: layer === S.mix.length }),
+        button('Remove', () => { commit(); S.mix.splice(layer - 1, 1); clock.mix.splice(layer - 1, 1); layer--; band = 0; changed(); refresh(); })),
+    ] : [el('p', { class: 'note' }, S.mix.length ? 'This is the bottom pattern. Pick another layer above to change how it mixes.' : 'Lay up to three more patterns over this one. Each keeps its own colours, shape and motion.')]),
+    add,
+    group('Ready mixes', [scenes(), button('Surprise me', () => useScene(randomScene()), { style: 'flex:none' }),
+      el('p', { class: 'note' }, 'These replace your patterns and keep your words. Undo brings your patterns back.')], true),
+    group('Whole picture', Object.keys(FX).map(k => fromTable(FX, S.fx, k)), true),
   ];
 }
 
@@ -708,9 +991,9 @@ function wordsTab() {
 }
 
 /* ---------- panel ---------- */
-const TABS = { Colour: colourTab, Shape: shapeTab, Motion: motionTab, Words: wordsTab };
+const TABS = { Colour: colourTab, Shape: shapeTab, Motion: motionTab, Mix: mixTab, Words: wordsTab };
 function renderBody() {
-  syncs = []; breathDot = null;
+  syncs = []; curveDots = [];
   band = clamp(band, 0, look().bands.length - 1);
   const body = $('body'), panel = document.querySelector('.panel'), at = [body.scrollTop, panel.scrollTop], focus = document.activeElement?.id;
   body.replaceChildren(...TABS[tab]());
@@ -728,15 +1011,30 @@ const thumbs = {};
 for (const [k, name] of Object.entries(PATTERNS)) {
   const c = el('canvas', { width: 180, height: 180 });
   const btn = el('button', { type: 'button', role: 'radio', onclick: () => {
-    if (k === S.pattern) return;
+    const o = owner();
+    if (k === o.pattern) return;
     // Each pattern keeps its own clock, so switching never makes it jump.
-    const from = thumbs[S.pattern].clock, to = thumbs[k].clock;
-    for (const key in from) { from[key] = clock[key]; clock[key] = to[key]; }
-    S.pattern = k; band = 0; wipe = null; changed(); refresh();
+    const c = activeClock(), from = thumbs[o.pattern].clock, to = thumbs[k].clock;
+    for (const key in from) if (key !== 'mix') { from[key] = c[key]; c[key] = to[key]; }
+    o.looks[k] ??= structuredClone(S.looks[k]);
+    o.pattern = k; band = 0; wipe = null; changed(); refresh();
   } }, c, name);
   thumbs[k] = { ctx: c.getContext('2d'), btn, clock: newClock() };
   $('patterns').append(btn);
 }
+
+/* The strip of layers. Shown once there is something to choose between. */
+let chips = [];
+function renderLayers() {
+  chips = [];
+  $('layers').hidden = !S.mix.length;
+  $('layers').replaceChildren(...stack().map(({ pattern }, i) => {
+    const c = el('canvas', { width: 180, height: 180 });
+    chips.push(c.getContext('2d'));
+    return el('button', { type: 'button', role: 'radio', 'aria-checked': String(i === layer), onclick: () => pickLayer(i) }, c, `${i + 1} ${PATTERNS[pattern]}`);
+  }));
+}
+function pickLayer(i) { layer = i; band = 0; refresh(); }
 
 /* ---------- timeline ---------- */
 const PPS = 76;
@@ -784,7 +1082,7 @@ function syncTime() {
   const total = wordsLength(S.words);
   head.style.transform = `translateX(${clock.words * PPS}px)`;
   $('clock').textContent = `${clock.words.toFixed(1)} / ${total.toFixed(1)} s`;
-  breathDot?.();
+  curveDots.forEach(f => f());
 }
 
 /* ---------- transport ---------- */
@@ -892,8 +1190,9 @@ function toast(text) {
 /* ---------- start ---------- */
 function refresh() {
   msg = clamp(msg, 0, Math.max(0, S.words.items.length - 1));
-  for (const [k, t] of Object.entries(thumbs)) t.btn.setAttribute('aria-checked', String(k === S.pattern));
-  renderTabs(); renderBody(); renderTrack(); renderFrames(); layout(); showRisk();
+  layer = clamp(layer, 0, S.mix.length);
+  for (const [k, t] of Object.entries(thumbs)) t.btn.setAttribute('aria-checked', String(k === patternNow()));
+  renderLayers(); renderTabs(); renderBody(); renderTrack(); renderFrames(); layout(); showRisk();
 }
 addEventListener('pagehide', commit);
 new ResizeObserver(layout).observe($('stage'));

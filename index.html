@@ -7,7 +7,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Caveat:wght@400..700&family=Familjen+Grotesk:wght@400;500;600;700&family=Figtree:ital,wght@0,300..900;1,300..900&family=Gloock&family=Space+Mono:ital,wght@0,400;0,700;1,400;1,700&family=Unbounded:wght@200..900&display=swap">
-<link rel="stylesheet" href="style.css">
+<!-- Raise v whenever these files change, so a browser never mixes old and new ones. -->
+<link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
 <main class="app">
@@ -40,6 +41,7 @@
       <button type="button" id="export" class="gold">Make video</button>
     </header>
     <div class="patterns" id="patterns" role="radiogroup" aria-label="Pattern"></div>
+    <div class="layers" id="layers" role="radiogroup" aria-label="Layer to edit" hidden></div>
     <div class="tabs" id="tabs" role="tablist"></div>
     <p class="risk" id="risk" hidden>These settings flash more than 3 times a second, which can trigger seizures in some people.</p>
     <div class="body" id="body" role="tabpanel"></div>
@@ -76,8 +78,8 @@
 </dialog>
 <div class="toast" id="toast" role="status"></div>
 
-<script src="render.js"></script>
+<script src="render.js?v=2"></script>
 <script src="export.locked.js"></script>
-<script src="app.js"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>

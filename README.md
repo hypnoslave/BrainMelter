@@ -1,6 +1,6 @@
 # MidasSpiral
 
-A browser studio for animated spirals and hearts. Edit colours, shape, timing and words, then export a looping MP4.
+A browser studio for animated spirals, hearts and stars. Edit colours, shape, timing and words, mix up to four patterns, then export a looping MP4.
 
 No build step: open `index.html`, or serve the folder with any static host such as GitHub Pages.
 
