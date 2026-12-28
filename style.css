@@ -113,7 +113,9 @@ progress { width: 120px; height: 6px; accent-color: var(--gold); }
 .rail { flex: 0 0 100%; }
 .panel { grid-area: panel; background: var(--surface); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
 .top { display: flex; align-items: center; gap: 4px; padding: 14px 20px; }
-.top h1 { font-size: 20px; font-weight: 700; letter-spacing: -.02em; margin-right: auto; }
+.name { margin-right: auto; min-width: 0; line-height: 1.2; }
+.name p { font-size: 12px; color: var(--soft); white-space: nowrap; }
+.top h1 { font-size: 20px; font-weight: 700; letter-spacing: -.02em; }
 .patterns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; padding: 0 20px 16px; }
 .patterns button { display: grid; gap: 6px; text-align: center; border-radius: 14px; }
 .patterns canvas { width: 100%; aspect-ratio: 1; border-radius: 12px; display: block; }
@@ -355,6 +357,7 @@ dialog h2 { font-size: 20px; margin-bottom: 18px; }
   .typing :is(.top, .tabs, .sheet, .scroller, .layers, .transport) { display: none !important; }
   .app.typing .body { height: calc(var(--vh, 100dvh) * .56); transition: none; }
 }
+@media (max-width: 359px) { .top .gold { padding-inline: 10px; } .top .quiet { padding-inline: 8px; } }
 /* phone held sideways: preview left, settings right */
 @media (max-width: 860px) and (max-height: 520px) and (orientation: landscape), (max-height: 520px) and (pointer: coarse) and (orientation: landscape) {
   .app { grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr) minmax(0, 52%); grid-template-areas: "stage top" "stage sheet" "stage body" "stage nav"; }

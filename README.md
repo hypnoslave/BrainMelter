@@ -1,5 +1,7 @@
 # BrainMelter
 
+Ordered by Master Midas.
+
 A browser studio for animated spirals, hearts and stars. Edit colours, shape, timing and words, lay up to eight patterns over each other with see-through bands, then export a looping MP4.
 
 The first spiral has one set of colours for every type. A second overlapping spiral is a separate section with its own colours. Each picture can be flat, soft or solid.
