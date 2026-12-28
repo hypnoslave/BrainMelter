@@ -110,7 +110,7 @@ const STYLE = {
   cursorWidth: ['Cursor width', .01, .3, .005, { ...PCT, hard: [0, 3] }],
 };
 const MIX = {
-  amount: ['Strength', 0, 1, .01, { ...PCT, to: 0 }],
+  amount: ['Opacity', 0, 1, .01, { ...PCT, to: 0 }],
   reach: ['Area size', 0, 2, .01, { ...PCT, hard: [0, 10] }],
   edge: ['Area softness', 0, 1, .01, { ...PCT, hard: [0, 4] }],
   slices: ['Slices', 1, 24, 1, { hard: [1, 120] }],
@@ -125,9 +125,10 @@ const FX = {
 };
 const COLOURS = {
   coreColor: 'Dot colour', vigColor: 'Corner colour', color: 'Word colour', outlineColor: 'Outline colour', glowColor: 'Shadow or glow colour',
-  boxFill: 'Box colour', boxBorderColor: 'Border colour', boxColor: 'Answer colour', c: 'Band colour',
+  back: 'Background colour', boxFill: 'Box colour', boxBorderColor: 'Border colour', boxColor: 'Answer colour', c: 'Band colour',
 };
-const nameOf = key => COLOURS[key] || (LOOK[key] || STYLE[key] || MIX[key] || FX[key] || ['Band width'])[0];
+const BAND = { w: ['Band width'], a: ['Band opacity'] };
+const nameOf = key => COLOURS[key] || (LOOK[key] || STYLE[key] || MIX[key] || FX[key] || BAND[key])[0];
 const MOVES = { snap: 'Snap', fade: 'Fade', zoom: 'Zoom', up: 'Rise', down: 'Drop', left: 'Slide left', right: 'Slide right', spin: 'Spin' };
 
 /* ---------- state ---------- */
@@ -135,10 +136,14 @@ const KEY = 'midasspiral.v1';
 const TRAVEL = { one: 'One way', both: 'Go and return', forever: 'Forever' };
 const PATTERNS = { spiral: 'Spiral', heart: 'Hearts', wide: 'Whirl', star: 'Star' };
 const EYES = { 1: 'One', 2: 'Two', 3: 'Three', 4: 'Four', 5: 'Five', 6: 'Six', pair: 'Two, one flows into the other' };
-const MAX_LAYERS = 4;
-const layerDefaults = () => ({ mode: 'difference', amount: 1, area: 'all', reach: .6, edge: .1, slices: 6, areaTurn: 0, glass: 0 });
+const MAX_LAYERS = 8;
+const layerDefaults = () => ({ mode: 'blend', amount: 1, area: 'all', reach: .6, edge: .1, slices: 6, areaTurn: 0, glass: 0 });
 const FRAMES = { '9:16': 9 / 16, '4:5': 4 / 5, '1:1': 1, '16:9': 16 / 9, Custom: 0 };
-const bandsOf = colours => colours.map(c => ({ c, w: 1 }));
+const bandsOf = colours => colours.map(c => ({ c, w: 1, a: 1 }));
+/* Every second band clear, so what lies below shows through the gaps. */
+const gaps = bands => bands.map((b, i) => ({ ...b, a: i % 2 ? 0 : 1 }));
+/* New colours keep the see-through bands of the old ones. */
+const keepClear = (bands, old) => bands.map((b, i) => ({ ...b, a: old[i % old.length].a }));
 const PALETTES = {
   Midas: ['#f7c437', '#000000'],
   Venom: ['#32c80f', '#000000'],
@@ -173,7 +178,7 @@ function defaults() {
       wide: { ...structuredClone(base), bands: bandsOf(PALETTES.Lagoon), arms: 2, density: .75, curve: 0, flow: .35, depth: .45, breath: { in: 2, hold: 0, out: 2, rest: 0, ease: 'smooth' } },
       star: { ...structuredClone(base), bands: bandsOf(PALETTES.Orchid), relief: .4, arms: 1, density: 1.7, curve: .35, swirl: .5, flow: .35, depth: .25, breath: { in: 2.1, hold: 0, out: 2.1, rest: 0, ease: 'smooth' } },
     },
-    mix: [], fx: { bloom: 0, bloomSize: .5, split: 0, zoomBlur: 0 },
+    mix: [], fx: { back: '#000000', bloom: 0, bloomSize: .5, split: 0, zoomBlur: 0 },
     words: {
       on: true, lead: 0,
       items: [newMessage('Welcome back.'), newMessage('Follow the spiral'), newMessage('Breathe in, breathe out', 2), newMessage('I am calm', 3.5, .5, true)],
@@ -213,6 +218,7 @@ function normalise(s) {
     for (const k in m.looks) fill(m.looks[k], d.looks[k]);
     m.looks[m.pattern] ??= d.looks[m.pattern];
   }
+  for (const o of [s, ...s.mix]) for (const l of Object.values(o.looks)) for (const b of l.bands) b.a ??= 1;
   for (const m of w.items) { fill(m, newMessage('')); if (m.own) fill(m.own, d.words.style); }
   if (!(s.frame in FRAMES)) s.frame = '9:16';
   return s;
@@ -277,24 +283,81 @@ const EASE_PEAK = { smooth: Math.PI / 2, straight: 1, soft: 3, sharp: 3, spring:
 /* Values that do nothing in the current way of travelling. */
 const idle = (l, key) => (l.travel === 'both' ? key === 'flow' : ['far', 'farTurn', 'farZoom'].includes(key))
   || (l.travel === 'forever' && ['depth', 'breathZoom'].includes(key));
-function flashRisk(s = S) {
+/* A quick answer from the numbers alone: does any one layer, value or word flash too fast by itself? */
+function flashGuess(s) {
   const limit = 1 / 3;
   const fast = (o, l) => Object.entries(o.mods || {}).some(([key, m]) => m.sec < limit && !(l && idle(l, key)));
-  let passes = 0, quick = fast(s.fx);
-  for (const { look: l, mix } of stack(s)) {
+  const words = s.words?.on && s.words.items.some(m => { const st = m.own || s.words.style; return fast(st) || (st.blink && st.blinkOn + st.blinkOff < limit); });
+  return !!words || fast(s.fx) || stack(s).some(({ look: l, mix }) => {
     const top = k => Math.max(Math.abs(l[k]), Math.abs(l.mods?.[k]?.to ?? 0));
     const b = l.breath, t = l.trip, away = Math.max(...[l.farZoom, l.mods?.farZoom?.to ?? 1].map(z => Math.abs(Math.log(z))));
     const swing = l.travel === 'forever' ? 0 : top('density') * top('depth') * Math.PI / Math.min(b.in, b.out) * .6;
     const travel = l.travel === 'both' ? (top('far') + top('farTurn') / 360 * top('arms') + away * top('density')) * EASE_PEAK[t.ease] / Math.min(t.in, t.out) : top('flow');
     const waves = 2 * Math.PI * top('density') * (.35 * top('ripple') * top('rippleSpeed') + .4 * top('wobble') * top('wobbleSpeed'));
     const share = mix ? Math.min(1, Math.max(mix.amount, mix.mods?.amount?.to ?? 0)) : 1;
-    passes += share * (travel + top('turn') / 360 * top('arms') + swing + waves) * Math.floor(l.bands.length / 2);
-    quick ||= fast(l, l) || l.bands.some(x => fast(x)) || (!!mix && fast(mix));
-  }
-  const words = s.words?.on && s.words.items.some(m => { const st = m.own || s.words.style; return fast(st) || (st.blink && st.blinkOn + st.blinkOff < limit); });
-  return passes > 3 || quick || !!words;
+    const passes = share * (travel + top('turn') / 360 * top('arms') + swing + waves) * Math.floor(l.bands.length / 2);
+    return passes > 3 || fast(l, l) || l.bands.some(x => fast(x)) || (!!mix && fast(mix));
+  });
 }
-function showRisk() { $('risk').hidden = !flashRisk(); }
+/* Layers can flash together in ways no formula catches, so the finished picture is measured too: small, at four
+   moments, one second each. A flash is a pair of opposite brightness changes of a tenth or more. The limit is
+   three in a second; this already warns on reaching it over a twentieth of the picture, as the moments are samples. Yields between frames so it can run in slices. */
+let meterGl;
+function* flashMeter(s) {
+  const a = frameRatio(), w = Math.max(8, Math.round(Math.sqrt(3600 * a))), h = Math.max(8, Math.round(w / a)), n = w * h, fps = 30;
+  const c = el('canvas', { width: w, height: h }), ctx = c.getContext('2d', { willReadFrequently: true });
+  const bright = Float32Array.from({ length: 256 }, (_, i) => toLinear(i / 255)), layers = stack(s), over = new Uint8Array(n);
+  meterGl ??= new PatternRenderer();
+  let now = 0;
+  const move = dt => { layers.forEach(x => advance(x.clock, resolveLook(x.look, x.clock.all), dt)); now += dt; };
+  for (const start of [0, 3.7, 8.3, 14.9]) {
+    while (now < start) move(1 / fps);
+    const peak = new Float32Array(n), way = new Int8Array(n), turns = new Uint8Array(n);
+    for (let f = 0; f <= fps; f++) {
+      const drawn = layers.map(x => { const l = resolveLook(x.look, x.clock.all); return { pattern: x.pattern, l, clock: drawClock(x.clock, l), mix: x.mix && resolve(x.mix, now) }; });
+      ctx.drawImage(meterGl.draw(w * 4, h * 4, drawn, resolve(s.fx, now)), 0, 0, w, h);
+      const d = ctx.getImageData(0, 0, w, h).data;
+      for (let i = 0; i < n; i++) {
+        const y = .2126 * bright[d[i * 4]] + .7152 * bright[d[i * 4 + 1]] + .0722 * bright[d[i * 4 + 2]], gap = y - peak[i];
+        if (!f) peak[i] = y;
+        else if (gap * way[i] > 0) peak[i] = y;
+        else if (Math.abs(gap) >= .1 && Math.min(y, peak[i]) < .8) { way[i] = Math.sign(gap); peak[i] = y; if (++turns[i] > 5) over[i] = 1; }
+      }
+      move(1 / fps);
+      yield;
+    }
+  }
+  return over.reduce((sum, x) => sum + x, 0) / n > .05;
+}
+const pictureOf = s => JSON.stringify([s.pattern, s.looks[s.pattern], s.mix, s.fx, frameRatio()]);
+let meter = null, meterTimer, measured = { of: '', bad: false };
+function flashRisk(s = S) {
+  if (flashGuess(s)) return true;
+  if (pictureOf(s) === measured.of) return measured.bad;
+  const run = flashMeter(s);
+  let r; do r = run.next(); while (!r.done);
+  return r.value;
+}
+function showRisk() {
+  $('risk').hidden = !(flashGuess(S) || measured.bad);
+  meter = null;
+  clearTimeout(meterTimer);
+  meterTimer = setTimeout(() => {
+    const of = pictureOf(S);
+    if (of !== measured.of) meter = { of, run: flashMeter(structuredClone({ pattern: S.pattern, looks: S.looks, mix: S.mix, fx: S.fx })) };
+  }, 400);
+}
+/* A few milliseconds of measuring per drawn frame, so the preview stays smooth. */
+function runMeter() {
+  const until = performance.now() + 4;
+  while (meter && performance.now() < until) {
+    const r = meter.run.next();
+    if (!r.done) continue;
+    measured = { of: meter.of, bad: r.value };
+    meter = null;
+    $('risk').hidden = !(flashGuess(S) || measured.bad);
+  }
+}
 
 /* ---------- drawing loop ---------- */
 let stageGl, thumbGl;
@@ -402,6 +465,7 @@ function tick(now) {
   if (wipe) { wipe.r += dt * (1.2 + wipe.r * 2.2); if (wipe.r > 5.5) wipe = null; }
   compose(vctx, view.width, view.height);
   drawThumbs(playing ? dt : 0);
+  if (meter) runMeter();
   syncTime();
 }
 function drawThumbs(dt) {
@@ -427,7 +491,7 @@ function setBands(bands, x = 0, y = 0) {
 function turnToGold(x, y) {
   const l = look();
   l.relief = Math.max(l.relief, .6);
-  setBands(l.bands.map((b, i) => ({ c: GOLDS[i], w: b.w })), x, y);
+  setBands(l.bands.map((b, i) => ({ c: GOLDS[i], w: b.w, a: b.a })), x, y);
 }
 
 /* ---------- reusable controls ---------- */
@@ -562,16 +626,19 @@ function colourTab() {
     ring.replaceChildren();
     showShare();
     let at = 0;
-    const sum = total(), knobs = [];
+    const sum = total(), knobs = [], squares = svg('pattern', { id: 'squares', width: 10, height: 10, patternUnits: 'userSpaceOnUse' });
+    squares.append(svg('rect', { width: 10, height: 10, fill: '#fff' }), svg('path', { d: 'M0 0h5v5H0zM5 5h5v5H5z', fill: '#b4b6ba' }));
+    ring.append(squares);
     l.bands.forEach((x, i) => {
       const a0 = at / sum * 2 * Math.PI; at += x.w;
       const a1 = at / sum * 2 * Math.PI, sel = i === band, r = sel ? 92 : 88;
       const [x0, y0] = pt(a0 + .012, r), [x1, y1] = pt(a1 - .012, r);
       const arc = svg('path', {
         d: `M${x0} ${y0}A${r} ${r} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${x1} ${y1}`,
-        fill: 'none', stroke: x.c, 'stroke-width': sel ? 40 : 28, class: 'arc', tabindex: 0, role: 'button',
-        'aria-label': `Band ${i + 1}, ${x.c}`, 'aria-pressed': sel,
+        fill: 'none', stroke: x.c, 'stroke-opacity': x.a, 'stroke-width': sel ? 40 : 28, class: 'arc', tabindex: 0, role: 'button',
+        'aria-label': `Band ${i + 1}, ${x.c}${x.a < 1 ? `, ${pct(x.a)} opaque` : ''}`, 'aria-pressed': sel,
       });
+      if (x.a < 1) ring.append(svg('path', { d: arc.getAttribute('d'), fill: 'none', stroke: 'url(#squares)', 'stroke-width': sel ? 40 : 28 }));
       const pick = () => { band = i; renderBody(); };
       arc.addEventListener('click', pick);
       arc.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); $('body').querySelectorAll('.arc')[i]?.focus(); } });
@@ -621,13 +688,13 @@ function colourTab() {
 
   const add = () => {
     const [h, s, v] = hexToHsv(b.c), next = structuredClone(l.bands);
-    next.splice(band + 1, 0, { c: hsvToHex((h + 28) % 360, s, v > .5 ? v * .6 : Math.min(1, v + .4)), w: b.w });
+    next.splice(band + 1, 0, { c: hsvToHex((h + 28) % 360, s, v > .5 ? v * .6 : Math.min(1, v + .4)), w: b.w, a: 1 });
     band++;
     setBands(next);
   };
   const shuffle = () => {
     const h0 = Math.random() * 360, spread = [25, 60, 120, 180][Math.random() * 4 | 0];
-    setBands(l.bands.map((x, i) => ({ w: x.w, c: hsvToHex((h0 + spread * i) % 360, .5 + Math.random() * .5, i % 2 ? .1 + Math.random() * .3 : .8 + Math.random() * .2) })));
+    setBands(l.bands.map((x, i) => ({ w: x.w, a: x.a, c: hsvToHex((h0 + spread * i) % 360, .5 + Math.random() * .5, i % 2 ? .1 + Math.random() * .3 : .8 + Math.random() * .2) })));
   };
   const move = colourAnimator('Band colour', b, 'c');
 
@@ -639,12 +706,13 @@ function colourTab() {
       button('Surprise me', shuffle)),
     ...fields,
     el('div', { class: 'field' }, el('span', {}, 'Animate this colour'), move.button, move.panel),
+    slider('Band opacity', b, 'a', 0, 1, .01, { ...PCT, to: 0, after: drawRing }),
     slider('Band width', b, 'w', .1, 4, .05, { after: drawRing, hard: [.01, 100] }),
     el('hr'),
     el('div', { class: 'pals' }, ...Object.entries(PALETTES).map(([name, cs]) => {
       const stops = cs.map((c, i) => `${c} ${i / cs.length * 100}% ${(i + 1) / cs.length * 100}%`).join(',');
       const i = el('i'); i.style.background = `linear-gradient(90deg, ${stops})`;
-      return el('button', { type: 'button', onclick: () => { band = 0; setBands(bandsOf(cs)); } }, i, name);
+      return el('button', { type: 'button', onclick: () => { band = 0; setBands(keepClear(bandsOf(cs), l.bands)); } }, i, name);
     })),
     button('Turn it to gold', () => turnToGold(0, 0)),
     group('All colours together', ['drift', 'hue', 'sat', 'bright', 'contrast'].map(k => lookCtl(k)), true),
@@ -792,7 +860,8 @@ function motionTab() {
 }
 
 /* ---------- mix tab ---------- */
-/* A scene is { base: [pattern, changes], mix: [[pattern, changes, layer settings]], fx }. `colours` names a palette or lists colours. */
+/* A scene is { base: [pattern, changes], mix: [[pattern, changes, layer settings]], fx }. `colours` names a palette or lists colours; `clear` makes every second band see-through;
+   `bandShare` is the width of the first of two bands. */
 const waving = (to, sec, wave = 'smooth') => ({ to, sec, wave, shift: 0, duty: .5 });
 const SCENES = {
   'Star gate': {
@@ -821,10 +890,32 @@ const SCENES = {
     mix: [['star', { colours: ['#ff5a1f', '#2a0506', '#ffb000'], points: 5, tip: .4, swirl: .5, flow: -.4 }, { mode: 'blend', area: 'centre', reach: .35, edge: .04, mods: { reach: waving(.95, 6) } }]],
     fx: { split: .12 },
   },
+  Lace: {
+    base: ['spiral', { colours: ['#3a1d02', '#000000'], arms: 6, density: 2, curve: 0, flow: .2, travel: 'forever', relief: 0 }],
+    mix: [['spiral', { colours: 'Midas', clear: true, arms: 6, density: 2, curve: 0, flow: .3, travel: 'forever', bandShare: .45 }], ['spiral', { colours: ['#fff3c9', '#000000'], clear: true, arms: 6, density: 2, curve: 0, flow: .3, travel: 'forever', mirror: true, bandShare: .22 }, { amount: .9 }]],
+    fx: { bloom: .25 },
+  },
+  Silk: {
+    base: ['wide', { colours: ['#1c0638', '#2b0a55'], arms: 2, density: .9, flow: .2, soft: .2 }],
+    mix: [['wide', { colours: ['#ff4f8b', '#000000'], clear: true, arms: 3, density: .9, flow: .3, soft: .08, relief: .5 }, { amount: .6 }], ['wide', { colours: ['#7bdff2', '#000000'], clear: true, arms: 2, density: 1.1, flow: .25, soft: .08, relief: .5, mirror: true }, { amount: .55 }], ['wide', { colours: ['#ffd166', '#000000'], clear: true, arms: 1, density: 1.3, flow: .3, soft: .08, relief: .5, bandShare: .35 }, { amount: .55 }]],
+  },
+  Stardust: {
+    base: ['spiral', { colours: ['#1c3fd6', '#0a1550'], arms: 3, density: 1.4, flow: .3, relief: .2 }],
+    mix: [['star', { colours: ['#f3d9a0', '#000000'], clear: true, arms: 0, points: 5, tip: .5, density: 1.1, swirl: .6, flow: .3, bandShare: .4 }], ['star', { colours: ['#ffffff', '#000000'], clear: true, arms: 0, points: 5, tip: .5, density: 1.1, swirl: -.6, flow: .3, bandShare: .25 }, { amount: .8 }]],
+    fx: { bloom: .35 },
+  },
+  'Heart veil': {
+    base: ['spiral', { colours: ['#ff4f8b', '#ffc2d6'], arms: 4, density: .9, curve: 0, flow: .25, relief: 0 }],
+    mix: [['heart', { colours: ['#5a0630', '#000000'], clear: true, density: 1.2, flow: .35 }, { amount: .85 }], ['heart', { colours: ['#ffffff', '#000000'], clear: true, density: 1.2, flow: -.3, bandShare: .2 }, { amount: .7 }]],
+  },
 };
 function buildScene({ base, mix = [], fx = {} }) {
   const d = defaults();
-  const made = ([pattern, { colours, ...rest }]) => ({ ...structuredClone(d.looks[pattern]), ...structuredClone(rest), bands: bandsOf(PALETTES[colours] || colours) });
+  const made = ([pattern, { colours, clear, bandShare, ...rest }]) => {
+    const bands = bandsOf(PALETTES[colours] || colours);
+    if (bandShare) { bands[0].w = bandShare; bands[1].w = 1 - bandShare; }
+    return { ...structuredClone(d.looks[pattern]), ...structuredClone(rest), bands: clear ? gaps(bands) : bands };
+  };
   return {
     pattern: base[0], looks: { [base[0]]: made(base) }, fx: { ...d.fx, ...structuredClone(fx) },
     mix: mix.map(m => ({ pattern: m[0], looks: { [m[0]]: made(m) }, ...layerDefaults(), ...structuredClone(m[2]) })),
@@ -839,10 +930,10 @@ function useScene(scene) {
 /* Random, but only within ranges that look good and stay under the flash limit. */
 function randomScene() {
   const pick = list => list[Math.random() * list.length | 0], between = (a, b) => a + Math.random() * (b - a), odds = p => Math.random() < p;
-  const one = () => {
+  const one = (clear = false) => {
     const pattern = pick(Object.keys(PATTERNS)), star = pattern === 'star', still = odds(.5);
     return [pattern, {
-      colours: pick(Object.keys(PALETTES)), density: between(.7, 2.4), curve: odds(.5) ? 0 : between(0, .7), flow: between(.2, .5) * (odds(.3) ? -1 : 1), travel: still ? 'forever' : 'one',
+      clear, colours: pick(Object.keys(PALETTES)), density: between(.7, 2.4), curve: odds(.5) ? 0 : between(0, .7), flow: between(.2, .5) * (odds(.3) ? -1 : 1), travel: still ? 'forever' : 'one',
       arms: pattern === 'heart' ? 0 : star ? pick([0, 1, 2, 3]) : pick([1, 2, 3, 4, 6]), relief: odds(.6) ? between(.2, .6) : 0,
       points: pick([3, 4, 5, 6, 8]), tip: between(0, .6), petal: odds(.4) ? 1 : 0, swirl: star || odds(.3) ? between(-1.2, 1.2) : 0,
       fold: odds(.25) ? pick([4, 6, 8, 12]) : 0, eyes: odds(.3) ? pick(['2', '3', 'pair']) : '1', eyeGap: between(.4, .8), angle: pick([0, 0, 30, 60, 90]),
@@ -850,8 +941,11 @@ function randomScene() {
     }];
   };
   for (let i = 0; i < 40; i++) {
-    const mix = odds(.6) ? [[...one(), { mode: pick(['difference', 'blend', 'screen', 'overlay', 'multiply']), area: pick(['all', 'centre', 'slices', 'bands', 'dark']), slices: pick([3, 4, 6, 8]) }]] : [];
-    if (mix.length && mix[0][2].mode === 'blend' && mix[0][2].area === 'all') mix[0][2].amount = .5;
+    const mix = Array.from({ length: pick([0, 1, 1, 2]) }, () => {
+      const clear = odds(.6);
+      if (clear) return [...one(true), { amount: between(.6, 1) }];
+      return [...one(), { mode: pick(['difference', 'screen', 'overlay', 'multiply']), area: pick(['all', 'centre', 'slices', 'bands', 'dark']), slices: pick([3, 4, 6, 8]) }];
+    });
     const s = buildScene({ base: one(), mix, fx: { bloom: odds(.5) ? between(.2, .5) : 0, split: odds(.2) ? .15 : 0, zoomBlur: odds(.15) ? .2 : 0 } });
     if (!flashRisk(s)) return s;
   }
@@ -873,17 +967,26 @@ function scenes() {
   return el('div', { class: 'scenes' }, ...sceneTiles);
 }
 const fromTable = (table, obj, key) => { const [name, a, b, st, o] = table[key]; return slider(name, obj, key, a, b, st, o); };
-function addLayer() {
+function addLayer(pattern) {
   commit();
-  // The next pattern along, so the new layer is visibly different from the one below it.
-  const all = Object.keys(PATTERNS), top = S.mix.at(-1) || S, pattern = all[(all.indexOf(top.pattern) + all.length - 1) % all.length];
-  S.mix.push({ pattern, looks: { [pattern]: structuredClone(S.looks[pattern]) }, ...layerDefaults() });
+  const l = structuredClone(S.looks[pattern]), same = stack().filter(x => x.pattern === pattern).length;
+  if (same) {
+    // The same pattern again: mirrored and in colours not used yet, so the two can be told apart.
+    const used = JSON.stringify(stack().map(x => x.look.bands.map(b => b.c)));
+    l.bands = bandsOf(Object.values(PALETTES).sort((a, b) => a.length % 2 - b.length % 2).find(p => !used.includes(p[0])) || PALETTES.Bone);
+    l.mirror = same % 2 ? !l.mirror : l.mirror;
+    l.angle += 360 / Math.max(1, l.arms) / 4 * (same >> 1);
+  }
+  l.bands = gaps(l.bands);
+  S.mix.push({ pattern, looks: { [pattern]: l }, ...layerDefaults() });
   layer = S.mix.length; band = 0;
   changed(); refresh();
 }
 function mixTab() {
   const m = S.mix[layer - 1], full = S.mix.length + 1 >= MAX_LAYERS;
-  const add = button('Mix in another pattern', addLayer, { disabled: full, style: 'flex:none' });
+  const add = [el('p', { class: 'note' }, full ? `That is all ${MAX_LAYERS} layers.` : 'Lay another pattern on top:'),
+    el('div', { class: 'row' }, ...Object.entries(PATTERNS).map(([k, name]) => button(name, () => addLayer(k), { disabled: full, id: 'lay-' + k })))];
+  const clear = m && look().bands.some(b => b.a < 1);
   const swap = d => {
     const i = layer - 1, j = i + d, c = clock.mix;
     [S.mix[i], S.mix[j]] = [S.mix[j], S.mix[i]]; [c[i], c[j]] = [c[j], c[i]];
@@ -897,6 +1000,8 @@ function mixTab() {
   return [
     ...(m ? [
       choose('How it mixes', m, 'mode', BLENDS), fromTable(MIX, m, 'amount'),
+      button(clear ? 'Make every band solid' : 'Clear every second band', () => { const l = look(); setBands(clear ? l.bands.map(b => ({ ...b, a: 1 })) : gaps(l.bands)); renderBody(); }, { style: 'flex:none' }),
+      el('p', { class: 'note' }, 'Clear bands show what lies below. Set the opacity of each band in Colour.'),
       choose('Where it shows', m, 'area', AREAS, renderBody),
       ...(threshold ? [slider('Brightness limit', m, 'reach', 0, 2, .01, { unit: '%', scale: 50, hard: [0, 2] }), fromTable(MIX, m, 'edge')] : []),
       ...place.map(k => fromTable(MIX, m, k)),
@@ -904,11 +1009,11 @@ function mixTab() {
       el('div', { class: 'row wrap' },
         button('Move down', () => swap(-1), { disabled: layer < 2 }), button('Move up', () => swap(1), { disabled: layer === S.mix.length }),
         button('Remove', () => { commit(); S.mix.splice(layer - 1, 1); clock.mix.splice(layer - 1, 1); layer--; band = 0; changed(); refresh(); })),
-    ] : [el('p', { class: 'note' }, S.mix.length ? 'This is the bottom pattern. Pick another layer above to change how it mixes.' : 'Lay up to three more patterns over this one. Each keeps its own colours, shape and motion.')]),
-    add,
+    ] : [el('p', { class: 'note' }, S.mix.length ? 'This is the bottom pattern. Pick another layer above to change how it mixes.' : `Lay up to ${MAX_LAYERS - 1} more patterns over this one. Each keeps its own colours, shape and motion.`)]),
+    ...add,
     group('Ready mixes', [scenes(), button('Surprise me', () => useScene(randomScene()), { style: 'flex:none' }),
       el('p', { class: 'note' }, 'These replace your patterns and keep your words. Undo brings your patterns back.')], true),
-    group('Whole picture', Object.keys(FX).map(k => fromTable(FX, S.fx, k)), true),
+    group('Whole picture', [colourCtl(S.fx, 'back'), el('p', { class: 'note' }, 'The background shows through clear bands of the bottom pattern.'), ...Object.keys(FX).map(k => fromTable(FX, S.fx, k))], true),
   ];
 }
 
@@ -1033,6 +1138,9 @@ function renderLayers() {
     chips.push(c.getContext('2d'));
     return el('button', { type: 'button', role: 'radio', 'aria-checked': String(i === layer), onclick: () => pickLayer(i) }, c, `${i + 1} ${PATTERNS[pattern]}`);
   }));
+  // Keep the chosen layer in sight when the strip is wider than the panel.
+  const strip = $('layers'), chip = strip.children[layer];
+  strip.scrollLeft = chip.offsetLeft - strip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2;
 }
 function pickLayer(i) { layer = i; band = 0; refresh(); }
 

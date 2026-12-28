@@ -8,7 +8,7 @@ in vec2 a; void main(){ gl_Position = vec4(a, 0., 1.); }`;
 
 const FRAG = `#version 300 es
 precision highp float;
-out vec4 o; // colour, and in alpha how much of the first band is here
+out vec4 o; // colour; in alpha the opacity for a layer, or how much of band 1 is here for the bottom pattern
 uniform vec2 uRes, uCenter, uLight, uShine;
 uniform mat2 uMap; // screen to pattern: rotation, zoom, stretch, mirror
 uniform int uShape; // 0 round, 1 heart, 2 star
@@ -21,7 +21,9 @@ uniform vec2 uEyes;   // how many centres (-1: a linked pair), distance
 uniform vec3 uVigC, uCoreC, uGrade;
 uniform sampler2D uHeart;
 uniform vec3 uCA[${MAX_BANDS}], uCB[${MAX_BANDS}];
-uniform float uEA[${MAX_BANDS + 1}], uEB[${MAX_BANDS + 1}];
+uniform float uEA[${MAX_BANDS + 1}], uEB[${MAX_BANDS + 1}], uOA[${MAX_BANDS}], uOB[${MAX_BANDS}]; // band edges and opacities
+uniform bool uIsLayer;
+uniform vec3 uBack; // seen through the bottom pattern
 uniform int uNA, uNB;
 uniform vec3 uWipe; // centre.xy, radius; radius < 0 means no wipe
 const float PI = 3.14159265;
@@ -42,14 +44,14 @@ float starRadius(vec2 p){
 }
 vec2 cmul(vec2 a, vec2 b){ return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
 
-// Returns the colour in rgb and the position across the band (0..1) in a.
-vec4 paint(float x, float w, vec3 c[${MAX_BANDS}], float e[${MAX_BANDS + 1}], int n, out float first){
+// Returns the colour times its opacity in rgb and the position across the band (0..1) in a.
+vec4 paint(float x, float w, vec3 c[${MAX_BANDS}], float e[${MAX_BANDS + 1}], float op[${MAX_BANDS}], int n, out float first, out float solid){
   vec3 col = vec3(0.); float u = .5;
-  first = 0.;
+  first = 0.; solid = 0.;
   for (int i = 0; i < n; i++){
     float a = e[i], b = e[i + 1], cov = 0.;
     for (float k = -1.; k < 1.5; k++) cov += smoothstep(-w, w, x + k - a) - smoothstep(-w, w, x + k - b);
-    col += c[i] * cov;
+    col += c[i] * cov * op[i]; solid += cov * op[i];
     if (i == 0) first = cov;
     if (x >= a && x < b) u = (x - a) / (b - a);
   }
@@ -96,14 +98,14 @@ void main(){
   float w = clamp(px * .75 + uSoft * .3 * mix(1., Q, uSoftGrow), 1e-5, .5);
   float x = fract(rad + turn * atan(p.y, p.x) - uPhase);
 
-  float first, firstOld;
-  vec4 c = paint(x, w, uCB, uEB, uNB, first);
+  float first, firstOld, solid, solidOld;
+  vec4 c = paint(x, w, uCB, uEB, uOB, uNB, first, solid);
   if (uWipe.z >= 0.){
     float inside = 1. - smoothstep(uWipe.z - .12, uWipe.z, distance(q, uWipe.xy));
-    c = mix(paint(x, w, uCA, uEA, uNA, firstOld), c, inside);
-    first = mix(firstOld, first, inside);
+    c = mix(paint(x, w, uCA, uEA, uOA, uNA, firstOld, solidOld), c, inside);
+    first = mix(firstOld, first, inside); solid = mix(solidOld, solid, inside);
   }
-  vec3 col = c.rgb;
+  vec3 col = c.rgb / max(solid, 1e-4);
 
   float light = -dot(g / max(px, 1e-6), uLight) * cos(PI * c.a);
   float relief = uRelief * (1. - smoothstep(.12, .45, px)) * (1. - uSoft * .6);
@@ -112,7 +114,8 @@ void main(){
 
   if (uCore > 0.){
     float rc = exp(l), edge = max(fwidth(rc), 1e-4) + uSoft * uCore * .5;
-    col = mix(uCoreC, col, smoothstep(uCore - edge, uCore + edge, rc));
+    float away = smoothstep(uCore - edge, uCore + edge, rc);
+    col = mix(uCoreC, col, away); solid = mix(1., solid, away);
   }
   col = mix(col, uVigC, clamp(uVig * smoothstep(uVigStart, uVigStart + 1.75, Q), 0., 1.));
 
@@ -121,13 +124,14 @@ void main(){
   col = mix(vec3(dot(col, vec3(.2126, .7152, .0722))), col, uGrade.x) * uGrade.y;
   col = (col - .5) * uGrade.z + .5;
   float noise = fract(sin(dot(gl_FragCoord.xy + uSeed, vec2(12.9898, 78.233))) * 43758.5453) - .5;
-  o = vec4(clamp(col + noise * (1. / 255. + uGrain * .5), 0., 1.), clamp(first, 0., 1.));
+  if (!uIsLayer) col = mix(uBack, clamp(col, 0., 1.), clamp(solid, 0., 1.));
+  o = vec4(clamp(col + noise * (1. / 255. + uGrain * .5), 0., 1.), clamp(uIsLayer ? solid : first, 0., 1.));
 }`;
 
 /* ---------- mixing ----------
    Lays one painted layer over what is below it. The bottom pattern's first band stays in alpha. */
 const BLENDS = {
-  difference: 'Difference', blend: 'See-through', multiply: 'Multiply', screen: 'Screen', overlay: 'Overlay',
+  blend: 'Lay over', difference: 'Difference', multiply: 'Multiply', screen: 'Screen', overlay: 'Overlay',
   lighten: 'Lighter wins', darken: 'Darker wins', add: 'Add light', colour: 'Colour only',
 };
 const AREAS = {
@@ -160,7 +164,8 @@ void main(){
     }
     at += q / max(d, .15) * (thick / 17. - .5) * uGlass * .16 * m / uRes;
   }
-  vec3 b = texture(uLayer, at).rgb;
+  vec4 top = texture(uLayer, at);
+  vec3 b = top.rgb;
 
   float s = max(uPlace.y * .5, px), k = 1.;
   if (uArea == 1) k = 1. - smoothstep(uPlace.x - s, uPlace.x + s, d);
@@ -178,7 +183,7 @@ void main(){
   }
 
   vec3 c = b;
-  if (uMode == 0) c = abs(a - b);
+  if (uMode == 1) c = abs(a - b);
   else if (uMode == 2) c = a * b;
   else if (uMode == 3) c = 1. - (1. - a) * (1. - b);
   else if (uMode == 4) c = mix(2. * a * b, 1. - 2. * (1. - a) * (1. - b), step(.5, a));
@@ -192,7 +197,7 @@ void main(){
     if (lo < 0.) c = want + (c - want) * want / max(want - lo, 1e-4);
     if (hi > 1.) c = want + (c - want) * (1. - want) / max(hi - want, 1e-4);
   }
-  o = vec4(mix(a, c, k * uAmount), below.a);
+  o = vec4(mix(a, c, k * uAmount * top.a), below.a);
 }`;
 
 /* ---------- effects on the finished picture ---------- */
@@ -404,27 +409,31 @@ class PatternRenderer {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, HEART_N, 1, 0, gl.RED, gl.FLOAT, heartTable(l));
   }
   bands(suffix, bands, hueShift) {
-    const gl = this.gl, col = new Float32Array(MAX_BANDS * 3), edge = new Float32Array(MAX_BANDS + 1).fill(1);
+    const gl = this.gl, col = new Float32Array(MAX_BANDS * 3), edge = new Float32Array(MAX_BANDS + 1).fill(1), solid = new Float32Array(MAX_BANDS);
     const total = bands.reduce((s, b) => s + b.w, 0);
     let at = 0;
     bands.forEach((b, i) => {
       let hex = b.c;
       if (hueShift) { const [h, s, v] = hexToHsv(hex); hex = hsvToHex((((h + hueShift * 360) % 360) + 360) % 360, s, v); }
       col.set(linearRgb(hex), i * 3);
+      solid[i] = lim(b.a ?? 1, 0, 1);
       edge[i] = at / total; at += b.w;
     });
     gl.uniform3fv(this.u('uC' + suffix), col);
     gl.uniform1fv(this.u('uE' + suffix), edge);
+    gl.uniform1fv(this.u('uO' + suffix), solid);
     gl.uniform1i(this.u('uN' + suffix), bands.length);
   }
   /* A layer is { pattern, l, clock, wipe, mix }. l: resolved look.
      clock: { phase, breath (-1..1), drift, turn (turns), zoom (factor), ripple, wobble, all (s) }. wipe: { from: bands, x, y, r } or null */
-  paint(target, w, h, { pattern, l, clock, wipe }) {
+  paint(target, w, h, { pattern, l, clock, wipe, mix }, back = '#000000') {
     const gl = this.gl, min = Math.min(w, h), rad = Math.PI / 180;
     this.use('pattern', FRAG);
     this.target(target, w, h);
     const f = (name, v) => gl.uniform1f(this.u(name), v);
     gl.uniform1i(this.u('uShape'), SHAPES[pattern]);
+    gl.uniform1i(this.u('uIsLayer'), mix ? 1 : 0);
+    gl.uniform3fv(this.u('uBack'), hexToRgb(back));
     this.heart(l);
     const a = l.angle * rad + clock.turn * 2 * Math.PI, c = Math.cos(a), s = Math.sin(a);
     const z = Math.max(.001, l.zoom * clock.zoom * (1 + l.breathZoom * clock.breath)), sx = (l.mirror ? -1 : 1) / l.stretch;
@@ -455,13 +464,13 @@ class PatternRenderer {
     gl.uniform3f(this.u('uWipe'), wipe ? wipe.x : 0, wipe ? wipe.y : 0, wipe ? wipe.r : -1);
     this.fill();
   }
-  /* layers: bottom first. fx: resolved { split, zoomBlur, bloom, bloomSize }. */
+  /* layers: bottom first. fx: resolved { back, split, zoomBlur, bloom, bloomSize }. */
   draw(w, h, layers, fx = {}) {
     const gl = this.gl, over = layers.slice(1).filter(x => x.mix.amount > 0), plain = !(fx.split > 0 || fx.zoomBlur > 0 || fx.bloom > 0);
     this.size(w, h);
-    if (!over.length && plain) { this.paint(null, w, h, layers[0]); return this.canvas; }
+    if (!over.length && plain) { this.paint(null, w, h, layers[0], fx.back); return this.canvas; }
     let below = 'a', next = 'b';
-    this.paint(below, w, h, layers[0]);
+    this.paint(below, w, h, layers[0], fx.back);
     over.forEach((x, i) => {
       const m = x.mix;
       this.paint('layer', w, h, x);
