@@ -64,6 +64,8 @@ h1, h2, p { margin: 0; }
   pointer-events: none; transition: opacity .4s;
 }
 .hint.gone { opacity: 0; }
+.finish { position: absolute; top: 16px; right: 16px; z-index: 2; }
+:is(.stage:fullscreen, .stage.cover) .finish, .stage:has(.recbar:not([hidden])) .finish { display: none; }
 .recbar {
   position: absolute; bottom: 24px; display: flex; align-items: center; gap: 14px;
   background: var(--raised); padding: 10px 16px; border-radius: 99px; font-variant-numeric: tabular-nums;
@@ -119,6 +121,7 @@ progress { width: 120px; height: 6px; accent-color: var(--gold); }
 .patterns button[aria-checked=false] { color: var(--soft); }
 .layers { display: flex; flex: none; gap: 8px; padding: 0 20px 14px; overflow-x: auto; }
 .layers button { flex: 1 0 auto; display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0 8px; border-radius: var(--r); border: 1px solid var(--line); background: var(--raised); font-size: 14px; white-space: nowrap; }
+.layers .off { opacity: .45; }
 .layers canvas { width: 26px; height: 26px; border-radius: 6px; flex: none; }
 .layers button[aria-checked=true] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 .scenes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px 10px; }
@@ -158,6 +161,7 @@ progress { width: 120px; height: 6px; accent-color: var(--gold); }
 .anim { display: grid; gap: 12px; margin: 4px 0 6px; padding: 12px; background: var(--raised); border-radius: var(--r); }
 .anim .num input, .anim .swatch input, .anim select { background: var(--surface) !important; }
 .pick { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pick .seg { flex: 0 1 230px; }
 .pick select, .pick input { width: 172px; height: 36px; padding: 0 10px; color: var(--ink); background: var(--raised); border: 1px solid var(--line); border-radius: 8px; font: inherit; flex: none; }
 details { border-top: 1px solid var(--line); }
 summary { display: flex; align-items: center; justify-content: space-between; min-height: 48px; font-weight: 700; cursor: pointer; list-style: none; }
@@ -285,7 +289,13 @@ dialog h2 { font-size: 20px; margin-bottom: 18px; }
   [data-tab=Words] .clock { display: block; width: 44px; min-width: 0; white-space: normal; text-align: center; font-size: 12px; line-height: 1.25; padding: 4px 0; border-radius: 8px; background: var(--raised); }
   .hint { bottom: 12px; max-width: calc(100% - 152px); font-size: 13px; line-height: 1.3; border-radius: 16px; }
   [data-tab=Words] .hint { display: none; }
-  #risk { grid-area: stage; align-self: start; z-index: 3; margin: 8px; padding: 6px 12px; font-size: 13px; line-height: 1.3; }
+  .finish { top: 8px; right: calc(8px + env(safe-area-inset-right)); }
+  [data-tab=Words] .finish, .tall .finish { display: none; }
+  .short:not(.tall, [data-tab=Words]) .transport { flex-direction: row; align-self: start; margin-top: 54px; }
+  .short:has(#risk:not([hidden])) .transport { flex-direction: row; align-self: start; }
+  #risk { grid-area: stage; align-self: end; z-index: 3; margin: 8px; padding: 6px 12px; font-size: 13px; line-height: 1.3; }
+  /* the warning takes the bottom of the preview, so the layers scroll in what is left */
+  .app:has(#risk:not([hidden])) .layers { align-self: start; max-height: calc(100% - 58px); }
 
   .scroller { display: none; grid-area: time; background: var(--surface); border-top: 1px solid var(--line); padding: 0 16px 8px; }
   [data-tab=Words] .scroller { display: block; }
@@ -352,6 +362,7 @@ dialog h2 { font-size: 20px; margin-bottom: 18px; }
   .top, .sheet, .body, .tabs, .typing .body { border-left: 1px solid var(--line); }
   .top { padding-block: 2px; border-bottom: 0; }
   .grip { display: none; }
+  :is([data-tab=Words], .tall) .finish { display: flex; }
   .body, .app.typing .body { height: auto; }
   .tabs button { min-height: 48px; }
   .tabs svg { width: 20px; height: 20px; }

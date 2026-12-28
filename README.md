@@ -2,7 +2,11 @@
 
 A browser studio for animated spirals, hearts and stars. Edit colours, shape, timing and words, lay up to eight patterns over each other with see-through bands, then export a looping MP4.
 
+The first spiral has one set of colours for every type. A second overlapping spiral is a separate section with its own colours. Each picture can be flat, soft or solid.
+
 On phones the tabs sit at the bottom and each one shows its settings in short groups. Drag the preview to bend the pattern, pinch to zoom and turn it, and drag the handle to resize the settings.
+
+The page can be installed as an app from an https address: on phones the Pattern tab has an Install app section. `sw.js` keeps a copy of all files, so the app also opens without internet and updates itself when online.
 
 No build step: open `index.html`, or serve the folder with any static host such as GitHub Pages.
 

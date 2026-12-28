@@ -51,7 +51,7 @@ const LOOK = {
   wobbleSpeed: ['Wobble speed', -2, 2, .05, { unit: '/s', hard: [-20, 20] }],
   soft: ['Soft edges', 0, 1, .01, { ...PCT, hard: [0, 2] }],
   softGrow: ['Softer toward the rim', 0, 1, .01, { ...PCT, hard: [0, 5] }],
-  relief: ['Relief', 0, 1, .01, { ...PCT, hard: [0, 4] }],
+  relief: ['Shading', 0, 1, .01, { ...PCT, hard: [0, 4] }],
   light: ['Light direction', 0, 360, 1, { ...DEG, hard: [-36000, 36000] }],
   shine: ['Shine', 0, 2, .01, { ...PCT, hard: [0, 10] }],
   shineSize: ['Shine sharpness', 1, 30, .5, { hard: [.2, 200] }],
@@ -140,13 +140,13 @@ const TRAVEL = { one: 'One way', both: 'Go and return', forever: 'Forever' };
 const PATTERNS = { spiral: 'Spiral', heart: 'Hearts', wide: 'Whirl', star: 'Star' };
 const EYES = { 1: 'One', 2: 'Two', 3: 'Three', 4: 'Four', 5: 'Five', 6: 'Six', pair: 'Two, one flows into the other' };
 const MAX_LAYERS = 8;
-const layerDefaults = () => ({ mode: 'blend', amount: 1, area: 'all', reach: .6, edge: .1, slices: 6, areaTurn: 0, glass: 0 });
+const layerDefaults = () => ({ off: false, mode: 'blend', amount: 1, area: 'all', reach: .6, edge: .1, slices: 6, areaTurn: 0, glass: 0 });
 const FRAMES = { '9:16': 9 / 16, '4:5': 4 / 5, '1:1': 1, '16:9': 16 / 9, Custom: 0 };
 const bandsOf = colours => colours.map(c => ({ c, w: 1, a: 1 }));
 /* Every second band clear, so what lies below shows through the gaps. */
 const gaps = bands => bands.map((b, i) => ({ ...b, a: i % 2 ? 0 : 1 }));
-/* New colours keep the see-through bands of the old ones. */
-const keepClear = (bands, old) => bands.map((b, i) => ({ ...b, a: old[i % old.length].a }));
+/* New colours keep the see-through bands of the old ones, and the widths when there are as many bands. */
+const keepClear = (bands, old) => bands.map((b, i) => ({ ...b, a: old[i % old.length].a, w: bands.length === old.length ? old[i].w : b.w }));
 const PALETTES = {
   Midas: ['#f7c437', '#000000'],
   Venom: ['#32c80f', '#000000'],
@@ -159,6 +159,18 @@ const PALETTES = {
   Moss: ['#c3d350', '#26351c', '#7b8f3a'],
   Bone: ['#f5f5f5', '#111111'],
 };
+/* What every type of one spiral has in common: its colours and its finish. Shape and motion stay with each type. */
+const WORN = ['drift', 'hue', 'sat', 'bright', 'contrast', 'relief', 'light', 'shine', 'shineSize', 'vignette', 'vigStart', 'vigColor'];
+function wear(to, from) {
+  if (to === from) return to;
+  const mods = { ...to.mods };
+  to.bands = from.bands;
+  for (const k of WORN) { to[k] = from[k]; delete mods[k]; if (from.mods?.[k]) mods[k] = from.mods[k]; }
+  if (Object.keys(mods).length) to.mods = mods; else delete to.mods;
+  return to;
+}
+function share(s) { for (const o of [s, ...s.mix]) for (const l of Object.values(o.looks)) wear(l, o.looks[o.pattern]); }
+const FINISH = { flat: { relief: 0, vignette: 0 }, soft: { relief: .25, shine: .15, vignette: .08 }, solid: { relief: .5, shine: .55, vignette: .15 } };
 const GOLDS = ['#f7c437', '#5b3204', '#ffe596', '#a86a0c', '#fbd45c', '#3a1d02', '#d9971c', '#fff3c9'];
 const newMessage = (text, dur = 1.5, gap = 1, type = false) => ({ text, dur, gap, type, answer: '' });
 
@@ -167,19 +179,19 @@ function defaults() {
     zoom: 1, x: 0, y: 0, angle: 0, stretch: 1, mirror: false,
     hWidth: 1.13, hLobe: 1.11, hCleft: .97, hBelly: .5, hTip: .96,
     soft: .05, softGrow: 0, relief: 0, light: 326, shine: .55, shineSize: 7,
-    core: 0, coreColor: '#000000', vignette: .15, vigStart: .35, vigColor: '#000000', grain: 0,
+    core: 0, coreColor: '#000000', vignette: 0, vigStart: .35, vigColor: '#000000', grain: 0,
     hue: 0, sat: 1, bright: 1, contrast: 1, drift: 0, turn: 0, breathZoom: 0,
     points: 5, tip: .4, petal: 0, eyes: '1', eyeGap: .6, swirl: 0, fold: 0, ripple: 0, rippleCount: 4, rippleSpeed: .3, wobble: 0, wobbleCount: 5, wobbleSpeed: .2,
     travel: 'one', far: 2, farTurn: 0, farZoom: 1, trip: { in: 5, hold: 0, out: 5, rest: 0, ease: 'smooth' },
   };
   return {
-    pattern: 'spiral', frame: '9:16', custom: { w: 1080, h: 1350 },
+    v: 2, pattern: 'spiral', frame: '9:16', custom: { w: 1080, h: 1350 },
     ex: { runs: 1, seconds: 12, loop: true, short: 1080, fps: 60, mbps: 12 },
     looks: {
-      spiral: { ...structuredClone(base), bands: bandsOf(PALETTES.Midas), relief: .45, arms: 2, density: 2.4, curve: .6, flow: .35, depth: .4, breath: { in: 2.1, hold: 0, out: 2.1, rest: 0, ease: 'smooth' } },
-      heart: { ...structuredClone(base), bands: bandsOf(PALETTES.Peony), arms: 0, density: 1.3, curve: .1, flow: .3, depth: .2, breath: { in: 2.1, hold: 0, out: 2.1, rest: 0, ease: 'smooth' } },
-      wide: { ...structuredClone(base), bands: bandsOf(PALETTES.Lagoon), arms: 2, density: .75, curve: 0, flow: .35, depth: .45, breath: { in: 2, hold: 0, out: 2, rest: 0, ease: 'smooth' } },
-      star: { ...structuredClone(base), bands: bandsOf(PALETTES.Orchid), relief: .4, arms: 1, density: 1.7, curve: .35, swirl: .5, flow: .35, depth: .25, breath: { in: 2.1, hold: 0, out: 2.1, rest: 0, ease: 'smooth' } },
+      spiral: { ...structuredClone(base), bands: bandsOf(PALETTES.Midas), arms: 2, density: 2.4, curve: .6, flow: .35, depth: .4, breath: { in: 2.1, hold: 0, out: 2.1, rest: 0, ease: 'smooth' } },
+      heart: { ...structuredClone(base), bands: bandsOf(PALETTES.Midas), arms: 0, density: 1.3, curve: .1, flow: .3, depth: .2, breath: { in: 2.1, hold: 0, out: 2.1, rest: 0, ease: 'smooth' } },
+      wide: { ...structuredClone(base), bands: bandsOf(PALETTES.Midas), arms: 2, density: .75, curve: 0, flow: .35, depth: .45, breath: { in: 2, hold: 0, out: 2, rest: 0, ease: 'smooth' } },
+      star: { ...structuredClone(base), bands: bandsOf(PALETTES.Midas), arms: 1, density: 1.7, curve: .35, swirl: .5, flow: .35, depth: .25, breath: { in: 2.1, hold: 0, out: 2.1, rest: 0, ease: 'smooth' } },
     },
     mix: [], fx: { back: '#000000', bloom: 0, bloomSize: .5, split: 0, zoomBlur: 0 },
     words: {
@@ -215,6 +227,10 @@ function normalise(s) {
     for (const k of ['font', 'size', 'color', 'outline', 'outlineColor', 'enter']) delete w[k];
   }
   for (const l of Object.values(s.looks)) if (l.trip && 'on' in l.trip) { l.travel ??= l.trip.on ? 'both' : 'one'; delete l.trip.on; }
+  // Shading used to be on from the start. Where nobody changed it, it follows the new flat default.
+  if (!s.v) for (const o of [s, ...s.mix || []]) for (const [k, l] of Object.entries(o.looks)) {
+    if (l.relief === ({ spiral: .45, star: .4 }[k] || 0) && l.vignette === .15 && !l.mods?.relief && !l.mods?.vignette) Object.assign(l, FINISH.flat);
+  }
   fill(s, d);
   for (const m of s.mix) {
     fill(m, layerDefaults());
@@ -224,11 +240,14 @@ function normalise(s) {
   for (const o of [s, ...s.mix]) for (const l of Object.values(o.looks)) for (const b of l.bands) b.a ??= 1;
   for (const m of w.items) { fill(m, newMessage('')); if (m.own) fill(m.own, d.words.style); }
   if (!(s.frame in FRAMES)) s.frame = '9:16';
+  share(s);
   return s;
 }
 function load() {
   try {
-    const s = JSON.parse(localStorage.getItem(KEY));
+    const text = localStorage.getItem(KEY), s = JSON.parse(text);
+    // Each type had its own colours before. Keep that save, as only the open type's colours carry over.
+    if (s && !s.v) localStorage.setItem(KEY + '.before-shared-colours', text);
     if (s && s.looks && ['spiral', 'heart', 'wide'].every(k => s.looks[k]) && s.words) return normalise(s);
   } catch { /* unreadable save: start fresh */ }
   return defaults();
@@ -246,6 +265,8 @@ const styleNow = () => S.words.items[msg]?.own || S.words.style;
 /* Undo keeps whole snapshots; edits closer than 500 ms count as one step. */
 let history = [], saved = JSON.stringify(S), saveTimer;
 function changed() {
+  share(S);
+  showFinish();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(commit, 500);
   showRisk();
@@ -291,7 +312,7 @@ function flashGuess(s) {
   const limit = 1 / 3;
   const fast = (o, l) => Object.entries(o.mods || {}).some(([key, m]) => m.sec < limit && !(l && idle(l, key)));
   const words = s.words?.on && s.words.items.some(m => { const st = m.own || s.words.style; return fast(st) || (st.blink && st.blinkOn + st.blinkOff < limit); });
-  return !!words || fast(s.fx) || stack(s).some(({ look: l, mix }) => {
+  return !!words || fast(s.fx) || stack(s).filter(shown).some(({ look: l, mix }) => {
     const top = k => Math.max(Math.abs(l[k]), Math.abs(l.mods?.[k]?.to ?? 0));
     const b = l.breath, t = l.trip, away = Math.max(...[l.farZoom, l.mods?.farZoom?.to ?? 1].map(z => Math.abs(Math.log(z))));
     const swing = l.travel === 'forever' ? 0 : top('density') * top('depth') * Math.PI / Math.min(b.in, b.out) * .6;
@@ -309,7 +330,7 @@ let meterGl;
 function* flashMeter(s) {
   const a = frameRatio(), w = Math.max(8, Math.round(Math.sqrt(3600 * a))), h = Math.max(8, Math.round(w / a)), n = w * h, fps = 30;
   const c = el('canvas', { width: w, height: h }), ctx = c.getContext('2d', { willReadFrequently: true });
-  const bright = Float32Array.from({ length: 256 }, (_, i) => toLinear(i / 255)), layers = stack(s), over = new Uint8Array(n);
+  const bright = Float32Array.from({ length: 256 }, (_, i) => toLinear(i / 255)), layers = stack(s).filter(shown), over = new Uint8Array(n);
   meterGl ??= new PatternRenderer();
   let now = 0;
   const move = dt => { layers.forEach(x => advance(x.clock, resolveLook(x.look, x.clock.all), dt)); now += dt; };
@@ -379,6 +400,7 @@ const stack = (s = S) => [
   { pattern: s.pattern, look: s.looks[s.pattern], clock: s === S ? clock : newClock() },
   ...s.mix.map((mix, i) => ({ pattern: mix.pattern, look: mix.looks[mix.pattern], mix, clock: s === S ? ((clock.mix ??= [])[i] ??= newClock()) : newClock() })),
 ];
+const shown = x => !x.mix?.off;
 const activeClock = () => stack()[layer].clock;
 let wipe = null, rec = null, last = performance.now(), frameNo = 0;
 
@@ -436,10 +458,10 @@ function drawClock(c, l) {
 }
 function compose(ctx, W, H) {
   const D = rec?.loop;
-  const layers = stack().map(({ pattern, look: own, clock: c, mix }, i) => {
+  const all = stack(), layers = all.map(({ pattern, look: own, clock: c, mix }, i) => {
     const l = resolveLook(own, c.all, D);
     return { pattern, l, clock: drawClock(c, l), wipe: wipe?.layer === i ? wipe : null, mix: mix && resolve(mix, clock.all, D) };
-  });
+  }).filter((_, i) => shown(all[i]));
   ctx.drawImage(stageGl.draw(W, H, layers, resolve(S.fx, clock.all, D)), 0, 0);
   drawWords(ctx, W, H, S.words, clock.words);
 }
@@ -448,6 +470,8 @@ function layout() {
   if (rec) return;
   const box = $('stage').getBoundingClientRect(), full = isFull();
   const pad = full ? 0 : phone.matches ? 8 : 24;
+  // On phones: too short to stack Flat / Solid, play and full screen in one column.
+  $('app').classList.toggle('short', !full && box.height < 215);
   let w = box.width - pad * 2, h = box.height - pad * 2;
   if (!full) { const a = frameRatio(); if (w / h > a) w = h * a; else h = w / a; }
   const dpr = Math.min(devicePixelRatio || 1, 2);
@@ -476,7 +500,7 @@ function drawThumbs(dt) {
   const paint = frameNo++ % 4 === 0, seen = patternsBox.isConnected, looks = owner().looks, now = activeClock();
   const small = (ctx, pattern, l, c) => { l = resolveLook(l, c.all); ctx.drawImage(thumbGl.draw(180, 180, [{ pattern, l, clock: drawClock(c, l) }]), 0, 0); };
   for (const [key, t] of Object.entries(thumbs)) {
-    const l = looks[key] || S.looks[key], c = key === patternNow() ? now : t.clock;
+    const l = looks[key] || wear({ ...S.looks[key] }, look()), c = key === patternNow() ? now : t.clock;
     if (c !== now) step(c, resolveLook(l, c.all), dt);
     if (paint && seen) small(t.ctx, key, l, c);
   }
@@ -494,7 +518,6 @@ function setBands(bands, x = 0, y = 0) {
 }
 function turnToGold(x, y) {
   const l = look();
-  l.relief = Math.max(l.relief, .6);
   setBands(l.bands.map((b, i) => ({ c: GOLDS[i], w: b.w, a: b.a })), x, y);
 }
 
@@ -644,8 +667,61 @@ function dragging(node, move, done) {
 }
 const pct = v => Math.round(v * 100) + '%';
 
+/* ---------- flat or solid: one choice for every spiral and type ---------- */
+const FINISHES = { flat: 'Flat', soft: 'Soft', solid: 'Solid' };
+function finishNow() {
+  const l = S.looks[S.pattern], most = Math.max(...stack().filter(shown).map(x => x.look.relief));
+  return most > .35 ? 'solid' : most > 0 || l.vignette > 0 ? 'soft' : 'flat';
+}
+function setFinish(name) {
+  if (rec) return;
+  commit();
+  for (const { look: l } of stack()) {
+    Object.assign(l, FINISH[name]);
+    for (const k of ['relief', 'vignette']) if (l.mods?.[k]) delete l.mods[k];
+    if (l.mods && !Object.keys(l.mods).length) delete l.mods;
+  }
+  changed(); renderBody();
+}
+/* The button on the preview. With soft or hand-made shading neither side is marked. */
+let finishShown;
+function showFinish() {
+  const now = finishNow();
+  if (now !== finishShown) segmented($('finish'), { flat: 'Flat', solid: 'Solid' }, finishShown = now, setFinish, 'Flat or solid');
+}
+const finishCtl = () => el('div', { class: 'pick' }, 'Look', segmented(el('div', { class: 'seg' }), FINISHES, finishNow(), setFinish, 'Flat or solid'));
+
+/* ---------- which spiral the colours belong to ---------- */
+const PLACES = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth'];
+let asking = false; // the second spiral's section is open although there is no second spiral yet
+const noSecond = () => asking && !S.mix.length;
+function whose() {
+  const n = S.mix.length + 1, names = n > 2 ? PLACES.slice(0, n).map((_, i) => String(i + 1)) : ['First spiral', 'Second spiral'];
+  return segmented(el('div', { class: 'seg' }), { ...names }, noSecond() ? 1 : layer, k => {
+    if (+k && !S.mix.length) { asking = true; renderBody(); } else pickLayer(+k);
+  }, 'Spiral to colour');
+}
+/* Switching a spiral off keeps its settings, so switching it on again brings it back as it was. */
+function overlayCheck(label) {
+  const m = S.mix[layer - 1];
+  return el('label', { class: 'check' }, el('input', { type: 'checkbox', id: 'c-overlay', checked: !noSecond() && !m.off, onchange: e => {
+    if (noSecond()) return addLayer(S.pattern);
+    commit(); m.off = !e.target.checked; changed(); refresh();
+  } }), label);
+}
+
 /* ---------- colour tab ---------- */
 function colourTab() {
+  const over = noSecond() || layer > 0, m = S.mix[layer - 1], onPhone = phone.matches;
+  const top = [whose(), ...(over ? [overlayCheck(`${PLACES[noSecond() ? 1 : layer]} overlapping spiral`)] : [])];
+  const finish = part('Flat or solid', [finishCtl(), ...(onPhone ? [el('p', { class: 'note' }, 'Flat is plain colour. Solid adds light and shadow, so the bands look round.')] : [el('hr')])]);
+  if (over && (noSecond() || m.off)) {
+    top.push(el('p', { class: 'note' }, 'Lays another spiral over the ones below. It has its own colours, type and strength.'));
+    return onPhone ? [...part('Palettes', top), ...finish] : [...finish, ...top];
+  }
+  const extra = !over ? [] : [
+    segmented(el('div', { class: 'seg' }), PATTERNS, m.pattern, usePattern, 'Type of this spiral'),
+    fromTable(MIX, m, 'amount'), check('Wind it the other way', look(), 'mirror')];
   const l = look(), b = l.bands[band], total = () => l.bands.reduce((s, x) => s + x.w, 0);
   const ring = svg('svg', { viewBox: '-116 -116 232 232' });
   const hexInput = el('input', { value: b.c, maxLength: 7, spellcheck: false, 'aria-label': 'Hex colour' });
@@ -672,6 +748,7 @@ function colourTab() {
         fill: 'none', stroke: x.c, 'stroke-opacity': x.a, 'stroke-width': sel ? 40 : 28, class: 'arc', tabindex: 0, role: 'button',
         'aria-label': `Band ${i + 1}, ${x.c}${x.a < 1 ? `, ${pct(x.a)} opaque` : ''}`, 'aria-pressed': sel,
       });
+      ring.append(svg('path', { d: arc.getAttribute('d'), fill: 'none', stroke: 'var(--line)', 'stroke-width': sel ? 42 : 30 }));
       if (x.a < 1) ring.append(svg('path', { d: arc.getAttribute('d'), fill: 'none', stroke: 'url(#squares)', 'stroke-width': sel ? 40 : 28 }));
       const pick = () => { band = i; renderBody(); };
       arc.addEventListener('click', pick);
@@ -729,7 +806,7 @@ function colourTab() {
       if (grips[i]) grips[i].style.left = at / total() * 100 + '%';
     });
   }
-  const flat = phone.matches, drawBands = flat ? drawStrip : drawRing;
+  const flat = onPhone, drawBands = flat ? drawStrip : drawRing;
 
   const tints = [];
   function applyHsv() { b.c = hsvToHex(hsv.h % 360, hsv.s, hsv.v); hexInput.value = b.c; paintTints(); drawBands(); }
@@ -763,6 +840,7 @@ function colourTab() {
   const move = colourAnimator('Band colour', b, 'c');
 
   const bands = part('Bands', [
+    ...(onPhone ? [whose()] : [...top, ...extra]),
     ...(flat ? [strip, el('div', { class: 'row under' }, share, hexInput)] : [el('div', { class: 'ringwrap' }, ring, el('div', { class: 'ringmid' }, hexInput, share))]),
     el('div', { class: 'row' },
       button('Add band', add, { disabled: l.bands.length >= MAX_BANDS }),
@@ -774,15 +852,17 @@ function colourTab() {
     slider('Band width', b, 'w', .1, 4, .05, { after: drawBands, hard: [.01, 100] }),
   ]);
   const palettes = part('Palettes', [
+    ...(onPhone ? top : []),
     el('div', { class: 'pals' }, ...Object.entries(PALETTES).map(([name, cs]) => {
       const stops = cs.map((c, i) => `${c} ${i / cs.length * 100}% ${(i + 1) / cs.length * 100}%`).join(',');
       const i = el('i'); i.style.background = `linear-gradient(90deg, ${stops})`;
       return el('button', { type: 'button', onclick: () => { band = 0; setBands(keepClear(bandsOf(cs), l.bands)); } }, i, name);
     })),
     button('Turn it to gold', () => turnToGold(0, 0), { style: 'flex:none' }),
+    ...(onPhone ? extra : []),
   ]);
-  const all = group('All colours together', ['drift', 'hue', 'sat', 'bright', 'contrast'].map(k => lookCtl(k)), true);
-  return flat ? [...palettes, ...bands, all] : [...bands, el('hr'), ...palettes, all];
+  const all = group('All colours together', [...(onPhone ? [whose()] : []), ...['drift', 'hue', 'sat', 'bright', 'contrast'].map(k => lookCtl(k))], true);
+  return flat ? [...palettes, ...bands, all, ...finish] : [...finish, ...bands, el('hr'), ...palettes, all];
 }
 
 /* ---------- shape tab ---------- */
@@ -814,7 +894,7 @@ function shapeTab() {
     group('Centre dot, corners and grain', [
       lookCtl('core'), colourCtl(l, 'coreColor'), lookCtl('vignette'), lookCtl('vigStart'), colourCtl(l, 'vigColor'), lookCtl('grain'),
     ]),
-    button(`Reset ${PATTERNS[pattern]}`, () => { commit(); o.looks[pattern] = defaults().looks[pattern]; band = 0; wipe = null; changed(); refresh(); }, { style: 'flex:none' }),
+    button(`Reset ${PATTERNS[pattern]}`, () => { commit(); o.looks[pattern] = wear(defaults().looks[pattern], l); band = 0; wipe = null; changed(); refresh(); }, { style: 'flex:none' }),
   ];
 }
 
@@ -894,6 +974,7 @@ function movingValues() {
   const out = [], all = stack();
   const take = (obj, where, l) => Object.keys(obj.mods || {}).forEach(key => { if (!l || !idle(l, key)) out.push({ obj, key, where }); });
   all.forEach(({ pattern, look: l, mix }, i) => {
+    if (mix?.off) return;
     const name = all.length > 1 ? `${i + 1} ${PATTERNS[pattern]}` : PATTERNS[pattern];
     take(l, name, l);
     l.bands.forEach((b, j) => take(b, `${name}, band ${j + 1}`));
@@ -976,12 +1057,12 @@ const SCENES = {
     mix: [['heart', { colours: ['#5a0630', '#000000'], clear: true, density: 1.2, flow: .35 }, { amount: .85 }], ['heart', { colours: ['#ffffff', '#000000'], clear: true, density: 1.2, flow: -.3, bandShare: .2 }, { amount: .7 }]],
   },
 };
-function buildScene({ base, mix = [], fx = {} }) {
-  const d = defaults();
-  const made = ([pattern, { colours, clear, bandShare, ...rest }]) => {
+function buildScene({ base, mix = [], fx = {} }, finish = finishNow()) {
+  const d = defaults(), strength = { flat: 0, soft: .5, solid: 1 }[finish];
+  const made = ([pattern, { colours, clear, bandShare, relief = .45, ...rest }]) => {
     const bands = bandsOf(PALETTES[colours] || colours);
     if (bandShare) { bands[0].w = bandShare; bands[1].w = 1 - bandShare; }
-    return { ...structuredClone(d.looks[pattern]), ...structuredClone(rest), bands: clear ? gaps(bands) : bands };
+    return { ...structuredClone(d.looks[pattern]), ...FINISH[finish], relief: relief * strength, ...structuredClone(rest), bands: clear ? gaps(bands) : bands };
   };
   return {
     pattern: base[0], looks: { [base[0]]: made(base) }, fx: { ...d.fx, ...structuredClone(fx) },
@@ -1019,8 +1100,9 @@ function randomScene() {
   return buildScene(SCENES['Star gate']);
 }
 /* Small pictures of the ready mixes, drawn once. */
-let sceneTiles = null;
+let sceneTiles = null, tilesFinish;
 function scenes() {
+  if (tilesFinish !== finishNow()) { sceneTiles = null; tilesFinish = finishNow(); }
   sceneTiles ??= Object.entries(SCENES).map(([name, def]) => {
     const c = el('canvas', { width: 180, height: 180 }), s = buildScene(def);
     const layers = stack(s).map(x => {
@@ -1036,17 +1118,25 @@ function scenes() {
 const readyMixes = () => [scenes(), button('Surprise me', () => useScene(randomScene()), { style: 'flex:none' }),
   el('p', { class: 'note' }, 'These replace your patterns and keep your words. Undo brings your patterns back.')];
 const fromTable = (table, obj, key) => { const [name, a, b, st, o] = table[key]; return slider(name, obj, key, a, b, st, o); };
+/* The palette colour that differs most from everything already visible. */
+function standOut() {
+  const rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+  const seen = stack().flatMap(x => x.look.bands.filter(b => b.a > .3).map(b => rgb(b.c)));
+  const gap = c => Math.min(...seen.map(s => Math.hypot(...rgb(c).map((v, i) => v - s[i]))));
+  return Object.values(PALETTES).map(p => p[0]).reduce((a, b) => (gap(b) > gap(a) ? b : a));
+}
 function addLayer(pattern) {
   commit();
+  asking = false;
   const l = structuredClone(S.looks[pattern]), same = stack().filter(x => x.pattern === pattern).length;
   if (same) {
-    // The same pattern again: mirrored and in colours not used yet, so the two can be told apart.
-    const used = JSON.stringify(stack().map(x => x.look.bands.map(b => b.c)));
-    l.bands = bandsOf(Object.values(PALETTES).sort((a, b) => a.length % 2 - b.length % 2).find(p => !used.includes(p[0])) || PALETTES.Bone);
+    // The same type again winds the other way, so the two cross.
     l.mirror = same % 2 ? !l.mirror : l.mirror;
     l.angle += 360 / Math.max(1, l.arms) / 4 * (same >> 1);
   }
-  l.bands = gaps(l.bands);
+  // One colour with clear gaps, a little slimmer, so the spiral below stays visible.
+  l.bands = gaps(bandsOf([standOut(), '#000000']));
+  l.bands[0].w = .8; l.bands[1].w = 1.2;
   S.mix.push({ pattern, looks: { [pattern]: l }, ...layerDefaults() });
   layer = S.mix.length; band = 0; chosen.Mix = 'This layer';
   changed(); refresh();
@@ -1068,6 +1158,7 @@ function mixTab() {
   const threshold = m && ['dark', 'light'].includes(m.area);
   return [
     ...(m ? part('This layer', [
+      overlayCheck('Show this layer'),
       choose('How it mixes', m, 'mode', BLENDS), fromTable(MIX, m, 'amount'),
       button(clear ? 'Make every band solid' : 'Clear every second band', () => { const l = look(); setBands(clear ? l.bands.map(b => ({ ...b, a: 1 })) : gaps(l.bands)); renderBody(); }, { style: 'flex:none' }),
       el('p', { class: 'note' }, 'Clear bands show what lies below. Set the opacity of each band in Colour.'),
@@ -1170,8 +1261,48 @@ function patternTab() {
   return [
     ...part('Patterns', [patternsBox, ...readyMixes()]),
     ...part('Frame shape', [segmented(el('div', { class: 'seg' }), frameNames, S.frame, pickFrame, 'Frame shape'), ...(S.frame === 'Custom' ? [el('div', { class: 'custom' }, ...customSize())] : [])]),
+    ...(isApp ? [] : part('Install app', installSteps())),
   ];
 }
+
+/* ---------- install as an app ---------- */
+const isApp = matchMedia('(display-mode: standalone)').matches || !!navigator.standalone;
+const iPhone = 'standalone' in navigator; // iPhones and iPads only
+let installPrompt = null;
+function installSteps() {
+  const why = el('p', { class: 'note' }, 'MidasSpiral then opens from your home screen like any other app, also without internet.');
+  if (installPrompt) return [button('Install app', async () => {
+    const p = installPrompt;
+    installPrompt = null; // a browser lets each prompt be used once
+    await p.prompt(); renderBody();
+  }, { style: 'flex:none' }), why];
+  if (iPhone) return [el('p', {}, 'Tap the Share button of your browser, then "Add to Home Screen".'), why,
+    el('p', { class: 'note' }, 'The app keeps its own saved look, so it starts with the default one.')];
+  return [el('p', {}, 'Open the menu of your browser, then choose "Install app" or "Add to Home screen".'), why];
+}
+addEventListener('beforeinstallprompt', e => {
+  if (phone.matches) e.preventDefault(); // the button in the Pattern tab takes its place
+  installPrompt = e;
+  if (tab === 'Pattern') renderBody();
+});
+addEventListener('appinstalled', () => { installPrompt = null; toast('MidasSpiral is installed'); });
+// Not on a local address, so edits to the files show at once there.
+if (location.protocol === 'https:') navigator.serviceWorker?.register('sw.js').catch(() => {});
+
+/* An iPhone app on the home screen cannot download, so there a finished file goes through the share sheet.
+   That sheet opens only from a tap, and a video finishes long after the last one: hence the extra button. */
+let hush = false;
+function shareInstead(save) {
+  return (blob, name) => {
+    const image = name.endsWith('png'), file = new File([blob], name, { type: blob.type || (image ? 'image/png' : 'video/mp4') });
+    if (!navigator.canShare?.({ files: [file] })) return save(blob, name);
+    hush = true; // skips the "saved to your downloads" message that follows
+    $('readytitle').textContent = image ? 'Your image is ready' : 'Your video is ready';
+    $('readysave').onclick = () => navigator.share({ files: [file] }).then(() => $('ready').close(), () => {});
+    $('ready').showModal();
+  };
+}
+$('readyclose').onclick = () => $('ready').close();
 const ICONS = {
   Pattern: 'M12 12c0-1.5 2.5-1.5 2.5.7S11 16 9 14.5 7.5 8.5 11 7.5s7.5 2 7 6-5 7-9.5 5.5S2.5 13 4 8.5 9 3 13 3',
   Colour: 'M12 3.5c3.5 4 6 6.800 6 10.200a6 6 0 0 1-12 0c0-3.400 2.5-6.200 6-10.200z',
@@ -1242,6 +1373,7 @@ function setSheet(v) {
   sheet = v;
   $('app').style.setProperty('--share', v);
   $('app').classList.toggle('folded', !v);
+  $('app').classList.toggle('tall', v > .5);
   $('grip').setAttribute('aria-expanded', String(v > 0));
 }
 {
@@ -1271,17 +1403,19 @@ function fitKeyboard() {
 window.visualViewport?.addEventListener('resize', fitKeyboard);
 
 const thumbs = {};
+/* Gives the chosen spiral another type. Its colours come along. */
+function usePattern(k) {
+  const o = owner();
+  if (k === o.pattern) return;
+  // Each type keeps its own clock, so switching never makes it jump.
+  const c = activeClock(), from = thumbs[o.pattern].clock, to = thumbs[k].clock;
+  for (const key in from) if (key !== 'mix') { from[key] = c[key]; c[key] = to[key]; }
+  o.looks[k] = wear(o.looks[k] || structuredClone(S.looks[k]), look());
+  o.pattern = k; wipe = null; changed(); refresh();
+}
 for (const [k, name] of Object.entries(PATTERNS)) {
   const c = el('canvas', { width: 180, height: 180 });
-  const btn = el('button', { type: 'button', role: 'radio', onclick: () => {
-    const o = owner();
-    if (k === o.pattern) return;
-    // Each pattern keeps its own clock, so switching never makes it jump.
-    const c = activeClock(), from = thumbs[o.pattern].clock, to = thumbs[k].clock;
-    for (const key in from) if (key !== 'mix') { from[key] = c[key]; c[key] = to[key]; }
-    o.looks[k] ??= structuredClone(S.looks[k]);
-    o.pattern = k; band = 0; wipe = null; changed(); refresh();
-  } }, c, name);
+  const btn = el('button', { type: 'button', role: 'radio', onclick: () => usePattern(k) }, c, name);
   thumbs[k] = { ctx: c.getContext('2d'), btn, clock: newClock() };
   patternsBox.append(btn);
 }
@@ -1291,17 +1425,17 @@ let chips = [];
 function renderLayers() {
   chips = [];
   $('layers').hidden = !S.mix.length && !phone.matches;
-  $('layers').replaceChildren(...stack().map(({ pattern }, i) => {
+  $('layers').replaceChildren(...stack().map(({ pattern, mix }, i) => {
     const c = el('canvas', { width: 180, height: 180 });
     chips.push(c.getContext('2d'));
-    return el('button', { type: 'button', role: 'radio', 'aria-checked': String(i === layer), onclick: () => pickLayer(i) }, c, `${i + 1} ${PATTERNS[pattern]}`);
+    return el('button', { type: 'button', role: 'radio', 'aria-checked': String(i === layer), class: mix?.off ? 'off' : '', onclick: () => pickLayer(i) }, c, `${i + 1} ${PATTERNS[pattern]}`);
   }), ...(phone.matches ? [el('button', { type: 'button', class: 'more', 'aria-label': 'Add a layer', onclick: () => { chosen.Mix = 'Add a layer'; openTab('Mix'); } }, '+')] : []));
   // Keep the chosen layer in sight when the strip is wider than the panel.
   const strip = $('layers'), chip = strip.children[layer];
   centre(strip, chip);
   strip.scrollTop = chip.offsetTop - (strip.clientHeight - chip.offsetHeight) / 2;
 }
-function pickLayer(i) { layer = i; band = 0; refresh(); }
+function pickLayer(i) { asking = false; layer = i; band = 0; refresh(); }
 
 /* ---------- timeline ---------- */
 const PPS = 76;
@@ -1473,6 +1607,7 @@ async function unlockExport(password) {
   const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: fromBase64(salt), iterations: rounds }, raw, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
   const code = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromBase64(iv) }, key, fromBase64(data));
   document.head.append(el('script', { textContent: new TextDecoder().decode(code) }));
+  if (isApp && iPhone) window.download = shareInstead(window.download);
 }
 $('export').onclick = () => {
   if (window.openExport) return window.openExport();
@@ -1502,6 +1637,7 @@ $('lockform').onsubmit = async e => {
 
 let toastTimer;
 function toast(text) {
+  if (hush) { hush = false; return; }
   $('toast').textContent = text; $('toast').classList.add('on');
   clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('on'), 3200);
 }
@@ -1516,7 +1652,7 @@ function refresh() {
   msg = clamp(msg, 0, Math.max(0, S.words.items.length - 1));
   layer = clamp(layer, 0, S.mix.length);
   for (const [k, t] of Object.entries(thumbs)) t.btn.setAttribute('aria-checked', String(k === patternNow()));
-  renderLayers(); renderTabs(); renderBody(); renderTrack(); renderFrames(); layout(); showRisk();
+  renderLayers(); renderTabs(); renderBody(); renderTrack(); renderFrames(); layout(); showRisk(); showFinish();
 }
 addEventListener('pagehide', commit);
 phone.addEventListener('change', () => { refresh(); fitKeyboard(); });
