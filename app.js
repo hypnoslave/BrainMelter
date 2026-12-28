@@ -107,7 +107,7 @@ const PATTERNS = { spiral: 'Spiral', heart: 'Hearts', wide: 'Whirl' };
 const FRAMES = { '9:16': 9 / 16, '4:5': 4 / 5, '1:1': 1, '16:9': 16 / 9, Custom: 0 };
 const bandsOf = colours => colours.map(c => ({ c, w: 1 }));
 const PALETTES = {
-  Midas: ['#f7c437', '#5b3204'],
+  Midas: ['#f7c437', '#000000'],
   Venom: ['#32c80f', '#000000'],
   Lapis: ['#1c3fd6', '#f3d9a0', '#0a1550'],
   Peony: ['#ff4f8b', '#5a0630', '#ffc2d6'],
