@@ -1,4 +1,4 @@
-# MidasSpiral
+# BrainMelter
 
 A browser studio for animated spirals, hearts and stars. Edit colours, shape, timing and words, lay up to eight patterns over each other with see-through bands, then export a looping MP4.
 

@@ -135,7 +135,7 @@ const nameOf = key => COLOURS[key] || (LOOK[key] || STYLE[key] || MIX[key] || FX
 const MOVES = { snap: 'Snap', fade: 'Fade', zoom: 'Zoom', up: 'Rise', down: 'Drop', left: 'Slide left', right: 'Slide right', spin: 'Spin' };
 
 /* ---------- state ---------- */
-const KEY = 'midasspiral.v1';
+const KEY = 'midasspiral.v1'; // from before the project was renamed: another key would lose every saved look
 const TRAVEL = { one: 'One way', both: 'Go and return', forever: 'Forever' };
 const PATTERNS = { spiral: 'Spiral', heart: 'Hearts', wide: 'Whirl', star: 'Star' };
 const EYES = { 1: 'One', 2: 'Two', 3: 'Three', 4: 'Four', 5: 'Five', 6: 'Six', pair: 'Two, one flows into the other' };
@@ -1270,7 +1270,7 @@ const isApp = matchMedia('(display-mode: standalone)').matches || !!navigator.st
 const iPhone = 'standalone' in navigator; // iPhones and iPads only
 let installPrompt = null;
 function installSteps() {
-  const why = el('p', { class: 'note' }, 'MidasSpiral then opens from your home screen like any other app, also without internet.');
+  const why = el('p', { class: 'note' }, 'BrainMelter then opens from your home screen like any other app, also without internet.');
   if (installPrompt) return [button('Install app', async () => {
     const p = installPrompt;
     installPrompt = null; // a browser lets each prompt be used once
@@ -1285,7 +1285,7 @@ addEventListener('beforeinstallprompt', e => {
   installPrompt = e;
   if (tab === 'Pattern') renderBody();
 });
-addEventListener('appinstalled', () => { installPrompt = null; toast('MidasSpiral is installed'); });
+addEventListener('appinstalled', () => { installPrompt = null; toast('BrainMelter is installed'); });
 // Not on a local address, so edits to the files show at once there.
 if (location.protocol === 'https:') navigator.serviceWorker?.register('sw.js').catch(() => {});
 
@@ -1607,7 +1607,9 @@ async function unlockExport(password) {
   const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: fromBase64(salt), iterations: rounds }, raw, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
   const code = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromBase64(iv) }, key, fromBase64(data));
   document.head.append(el('script', { textContent: new TextDecoder().decode(code) }));
-  if (isApp && iPhone) window.download = shareInstead(window.download);
+  const save = isApp && iPhone ? shareInstead(window.download) : window.download;
+  // The locked code still names files after the old project.
+  window.download = (blob, name) => save(blob, name.replace(/^midas-/, 'brainmelter-'));
 }
 $('export').onclick = () => {
   if (window.openExport) return window.openExport();

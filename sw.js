@@ -1,6 +1,7 @@
 /* Keeps a copy of the app on the device, so it also opens without internet.
    The list of files comes from index.html itself, so nothing here changes when a new version is published. */
-const CACHE = 'midasspiral', PAGE = new URL('./', location).href;
+const CACHE = 'brainmelter', PAGE = new URL('./', location).href;
+const stored = async what => (await caches.open(CACHE)).match(what);
 const fresh = url => fetch(url, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(`${r.status} ${url}`); return r; });
 
 /* Stores a page with all its files. The page goes in last and old files go out after it,
@@ -27,25 +28,25 @@ async function store(page) {
 }
 
 addEventListener('install', e => { skipWaiting(); e.waitUntil(fresh(PAGE).then(store)); });
-addEventListener('activate', e => e.waitUntil(clients.claim()));
+addEventListener('activate', e => e.waitUntil(Promise.all([clients.claim(), caches.delete('midasspiral')]))); // the copy under the old project name
 
 /* The page: newest from the network, or the stored one when offline or when the network takes over 4 seconds. */
 async function openPage(e) {
   const net = fresh(PAGE);
   e.waitUntil(net.then(r => store(r.clone())).catch(() => {}));
-  const kept = await caches.match(PAGE);
+  const kept = await stored(PAGE);
   if (!kept) return (await net).clone();
   const late = new Promise(done => setTimeout(done, 4000, kept));
   return Promise.race([net.then(r => r.clone()).catch(() => kept), late]);
 }
 /* Files with a version never change, so the stored one is used at once. Others ask the network first. */
 async function openFile(req, versioned) {
-  const kept = await caches.match(req);
+  const kept = await stored(req);
   if (versioned && kept) return kept;
   try { return await fetch(req, versioned ? {} : { cache: 'no-cache' }); } catch (err) { if (kept) return kept; throw err; }
 }
 async function openFont(req) {
-  const kept = await caches.match(req.url);
+  const kept = await stored(req.url);
   if (kept) return kept;
   const r = await fetch(req);
   if (r.ok) (await caches.open(CACHE)).put(req.url, r.clone());
