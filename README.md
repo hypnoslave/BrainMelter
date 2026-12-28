@@ -8,6 +8,8 @@ The first spiral has one set of colours for every type. A second overlapping spi
 
 On phones the tabs sit at the bottom and each one shows its settings in short groups. Drag the preview to bend the pattern, pinch to zoom and turn it, and drag the handle to resize the settings.
 
+All settings can be exported to a file, imported again and reset: the File tab on wide screens, Pattern and then All settings on phones.
+
 The page can be installed as an app from an https address: on phones the Pattern tab has an Install app section. `sw.js` keeps a copy of all files, so the app also opens without internet and updates itself when online.
 
 No build step: open `index.html`, or serve the folder with any static host such as GitHub Pages.

@@ -133,6 +133,9 @@ const COLOURS = {
 const BAND = { w: ['Band width'], a: ['Band opacity'] };
 const nameOf = key => COLOURS[key] || (LOOK[key] || STYLE[key] || MIX[key] || FX[key] || BAND[key])[0];
 const MOVES = { snap: 'Snap', fade: 'Fade', zoom: 'Zoom', up: 'Rise', down: 'Drop', left: 'Slide left', right: 'Slide right', spin: 'Spin' };
+const CAPS = { none: 'As typed', upper: 'ALL CAPITALS', lower: 'all lowercase' };
+const ALIGN = { left: 'Left', center: 'Centre', right: 'Right' };
+const REVEAL = { all: 'All at once', letters: 'Letter by letter', words: 'Word by word', single: 'One word at a time' };
 
 /* ---------- state ---------- */
 const KEY = 'midasspiral.v1'; // from before the project was renamed: another key would lose every saved look
@@ -1219,7 +1222,7 @@ function wordsTab() {
     group('Lettering', [
       fonts, textCtl('Or a font on this computer', s, 'fontName', 'Font name'),
       ...ctl('size', 'weight', 'spacing', 'line'),
-      choose('Capitals', s, 'caps', { none: 'As typed', upper: 'ALL CAPITALS', lower: 'all lowercase' }), check('Italic', s, 'italic'),
+      choose('Capitals', s, 'caps', CAPS), check('Italic', s, 'italic'),
     ], true),
     group('Colour, outline and shadow', [
       colourCtl(s, 'color'), styleCtl('opacity'), styleCtl('outline'), colourCtl(s, 'outlineColor'),
@@ -1228,7 +1231,7 @@ function wordsTab() {
     group('Placement', [
       el('p', { class: 'note' }, 'While this tab is open you can also drag the words in the preview.'),
       ...ctl('x', 'y', 'rotate', 'width'),
-      choose('Line up', s, 'align', { left: 'Left', center: 'Centre', right: 'Right' }), check('Shrink long words to fit', s, 'fit'),
+      choose('Line up', s, 'align', ALIGN), check('Shrink long words to fit', s, 'fit'),
     ]),
     group('Entrance and exit', [
       choose('Entrance', s, 'in', MOVES, renderBody), styleCtl('inTime'), choose('Exit', s, 'out', MOVES, renderBody), styleCtl('outTime'),
@@ -1236,7 +1239,7 @@ function wordsTab() {
       ...(uses('zoom') ? ctl('zoomFrom') : []), ...(uses('up', 'down', 'left', 'right') ? ctl('dist') : []), ...(uses('spin') ? ctl('spin') : []),
       ...(uses('zoom', 'up', 'down', 'left', 'right', 'spin') ? [check('Fade as well', s, 'fadeToo')] : []),
       styleCtl('grow'),
-      choose('Show the text', s, 'reveal', { all: 'All at once', letters: 'Letter by letter', words: 'Word by word', single: 'One word at a time' }, renderBody),
+      choose('Show the text', s, 'reveal', REVEAL, renderBody),
       ...(s.reveal === 'letters' ? ctl('letterSpeed') : s.reveal === 'all' ? [] : ctl('wordSpeed')),
     ]),
     group('Answer box', [
@@ -1261,7 +1264,102 @@ function patternTab() {
   return [
     ...part('Patterns', [patternsBox, ...readyMixes()]),
     ...part('Frame shape', [segmented(el('div', { class: 'seg' }), frameNames, S.frame, pickFrame, 'Frame shape'), ...(S.frame === 'Custom' ? [el('div', { class: 'custom' }, ...customSize())] : [])]),
+    ...part('All settings', fileTab()),
     ...(isApp ? [] : part('Install app', installSteps())),
+  ];
+}
+
+/* ---------- all settings: export, import, reset ---------- */
+const span = ([, min, max, , o]) => o.hard || [min, max];
+const limits = table => Object.fromEntries(Object.entries(table).map(([key, row]) => [key, span(row)]));
+const LIMITS = {
+  look: limits(LOOK), style: limits(STYLE), mix: limits(MIX), fx: limits(FX), band: { w: [.01, 100], a: [0, 1] },
+  curve: { in: [.05, 600], hold: [0, 600], out: [.05, 600], rest: [0, 600] }, custom: { w: [64, 7680], h: [64, 7680] },
+  ex: { runs: [1, 100], seconds: [.5, 1800], short: [64, 4320], fps: [1, 240], mbps: [.2, 200] },
+  words: { lead: [0, 600] }, item: { dur: [.05, 600], gap: [0, 600] }, mod: { sec: [.02, 3600], shift: [0, 1], duty: [0, 1] },
+};
+const CHOICES = {
+  pattern: PATTERNS, frame: FRAMES, travel: TRAVEL, eyes: EYES, ease: EASE_NAMES, mode: BLENDS, area: AREAS,
+  font: FONTS, caps: CAPS, align: ALIGN, in: MOVES, out: MOVES, reveal: REVEAL, wave: WAVES,
+};
+/* A settings file may come from anyone, so nothing in it is trusted: the result has the shape of `model`,
+   with numbers inside the limits, known choices and real colours. Anything else becomes the default. */
+function tidyValue(v, model, key, lim) {
+  if (typeof model === 'number') return Number.isFinite(v) ? clamp(v, ...(lim[key] || [-1e5, 1e5])) : model;
+  if (typeof v !== typeof model) return model;
+  if (typeof model === 'boolean') return v;
+  if (CHOICES[key]) return Object.hasOwn(CHOICES[key], v) ? v : model;
+  if (readHex(model)) return readHex(v) || model;
+  return v.slice(0, 2000);
+}
+function tidy(raw, model, lim = {}) {
+  const out = {}, mods = {};
+  for (const [key, m] of Object.entries(model)) {
+    if (typeof m === 'object') continue;
+    out[key] = tidyValue(raw?.[key], m, key, lim);
+    const mod = raw?.mods?.[key];
+    if (mod && typeof mod === 'object' && (typeof m === 'number' || readHex(String(m)))) {
+      mods[key] = { to: tidyValue(mod.to, out[key], key, lim), ...tidy(mod, { sec: 2, wave: 'smooth', shift: 0, duty: .5 }, LIMITS.mod) };
+    }
+  }
+  if (Object.keys(mods).length) out.mods = mods;
+  return out;
+}
+function readSettings(text) {
+  const file = JSON.parse(text), raw = file?.settings || file, d = defaults(), list = v => (Array.isArray(v) ? v : []);
+  if (!Object.keys(PATTERNS).some(k => raw?.looks?.[k])) throw new Error('not a settings file');
+  const readLook = (l, k) => {
+    const m = d.looks[k], bands = list(l?.bands).slice(0, MAX_BANDS).map(b => tidy(b, { c: '#000000', w: 1, a: 1 }, LIMITS.band));
+    return { ...tidy(l, m, LIMITS.look), bands: bands.length > 1 ? bands : m.bands, trip: tidy(l?.trip, m.trip, LIMITS.curve), breath: tidy(l?.breath, m.breath, LIMITS.curve) };
+  };
+  const readLooks = (o, keys) => Object.fromEntries(keys.map(k => [k, readLook(o?.looks?.[k], k)]));
+  const w = raw.words, style = s => tidy(s, d.words.style, LIMITS.style);
+  return normalise({
+    ...tidy(raw, d), v: d.v, custom: tidy(raw.custom, d.custom, LIMITS.custom), ex: tidy(raw.ex, d.ex, LIMITS.ex), fx: tidy(raw.fx, d.fx, LIMITS.fx),
+    looks: readLooks(raw, Object.keys(PATTERNS)),
+    mix: list(raw.mix).slice(0, MAX_LAYERS - 1).map(m => {
+      const { pattern } = tidy(m, { pattern: 'spiral' });
+      return { pattern, ...tidy(m, layerDefaults(), LIMITS.mix), looks: readLooks(m, Object.keys(PATTERNS).filter(k => k === pattern || m?.looks?.[k])) };
+    }),
+    words: {
+      ...tidy(w, d.words, LIMITS.words), style: style(w?.style),
+      items: (Array.isArray(w?.items) ? w.items : d.words.items).slice(0, 300).map(m => ({ ...tidy(m, newMessage(''), LIMITS.item), ...(m?.own ? { own: style(m.own) } : {}) })),
+    },
+  });
+}
+/* Swaps everything at once, as a single step for Undo. */
+function replaceAll(s, message) {
+  commit();
+  S = s; layer = band = msg = 0; asking = false; wipe = null; clock.mix = null; clock.words = 0;
+  changed(); commit(); refresh(); toast(message);
+}
+function saveFile(blob, name) {
+  const a = el('a', { href: URL.createObjectURL(blob), download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+function exportSettings() {
+  commit();
+  const day = new Date().toLocaleDateString('sv'), text = JSON.stringify({ app: 'BrainMelter', saved: day, settings: S }, null, 1);
+  (isApp && iPhone ? shareInstead(saveFile) : saveFile)(new Blob([text], { type: 'application/json' }), `brainmelter-settings-${day}.json`);
+  toast('Settings saved to your downloads');
+}
+$('settingsfile').onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    if (file.size > 5e6) throw new Error('too big');
+    replaceAll(readSettings(await file.text()), 'Settings imported. Undo brings the old ones back.');
+  } catch { toast('That file has no BrainMelter settings in it'); }
+  e.target.value = ''; // so the same file can be chosen again
+};
+function fileTab() {
+  const row = (label, act, note) => el('div', { class: 'act' }, button(label, act), el('p', { class: 'note' }, note));
+  return [
+    row('Export all settings', exportSettings, 'Saves everything you have set to a file: patterns, colours, motion, mix, words and video options.'),
+    row('Import all settings', () => $('settingsfile').click(), 'Opens such a file and replaces what you have now.'),
+    row('Reset all settings', () => replaceAll(defaults(), 'Everything is reset. Undo brings it back.'), 'Puts everything back to the start.'),
+    el('p', { class: 'note' }, 'Undo brings your old settings back after an import or a reset, until you close the page.'),
   ];
 }
 
@@ -1295,9 +1393,10 @@ let hush = false;
 function shareInstead(save) {
   return (blob, name) => {
     const image = name.endsWith('png'), file = new File([blob], name, { type: blob.type || (image ? 'image/png' : 'video/mp4') });
+    const title = name.endsWith('json') ? 'Your settings are ready' : `Your ${image ? 'image' : 'video'} is ready`;
     if (!navigator.canShare?.({ files: [file] })) return save(blob, name);
     hush = true; // skips the "saved to your downloads" message that follows
-    $('readytitle').textContent = image ? 'Your image is ready' : 'Your video is ready';
+    $('readytitle').textContent = title;
     $('readysave').onclick = () => navigator.share({ files: [file] }).then(() => $('ready').close(), () => {});
     $('ready').showModal();
   };
@@ -1310,6 +1409,7 @@ const ICONS = {
   Motion: 'M4 9h13M13.5 5.5L17 9l-3.5 3.5M20 16H7M10.5 12.5L7 16l3.5 3.5',
   Mix: 'M9 3.5h11.5V15H9zM15 15v5.5H3.5V9H9',
   Words: 'M5 7V5h14v2M12 5v14M9 19h6',
+  File: 'M6 3.5h8l4 4v13H6z',
 };
 /* Shorter names for the strip of groups. */
 const SHORT = {
@@ -1332,7 +1432,7 @@ function groupsOf(nodes) {
   return out;
 }
 const centre = (strip, chip) => { strip.scrollLeft = chip.offsetLeft - strip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2; };
-const TABS = { Pattern: patternTab, Colour: colourTab, Shape: shapeTab, Motion: motionTab, Mix: mixTab, Words: wordsTab };
+const TABS = { Pattern: patternTab, Colour: colourTab, Shape: shapeTab, Motion: motionTab, Mix: mixTab, Words: wordsTab, File: fileTab }; // phones have File inside Pattern, wide screens show the patterns above the tabs
 function renderBody() {
   syncs = []; curveDots = [];
   band = clamp(band, 0, look().bands.length - 1);
@@ -1350,7 +1450,7 @@ function renderBody() {
 function showPart(name) { chosen[tab] = name; $('body').scrollTop = 0; renderBody(); if (!sheet) setSheet(HALF); }
 function renderTabs() {
   $('app').dataset.tab = tab;
-  $('tabs').replaceChildren(...Object.keys(TABS).filter(t => t !== 'Pattern' || phone.matches).map(t => {
+  $('tabs').replaceChildren(...Object.keys(TABS).filter(t => t !== (phone.matches ? 'File' : 'Pattern')).map(t => {
     const icon = svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
     icon.append(svg('path', { d: ICONS[t] }));
     return el('button', {
@@ -1646,10 +1746,12 @@ function toast(text) {
 
 /* ---------- start ---------- */
 function refresh() {
-  if (phone.matches) patternsBox.remove();
-  else {
+  if (phone.matches) {
+    patternsBox.remove();
+    if (tab === 'File') { tab = 'Pattern'; chosen.Pattern = 'All settings'; }
+  } else {
     $('layers').before(patternsBox);
-    if (tab === 'Pattern') tab = 'Colour';
+    if (tab === 'Pattern') tab = chosen.Pattern === 'All settings' ? 'File' : 'Colour';
   }
   msg = clamp(msg, 0, Math.max(0, S.words.items.length - 1));
   layer = clamp(layer, 0, S.mix.length);

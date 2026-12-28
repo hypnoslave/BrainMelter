@@ -142,6 +142,7 @@ progress { width: 120px; height: 6px; accent-color: var(--gold); }
 .row.wrap .btn { flex: 1 0 auto; }
 .note { color: var(--soft); font-size: 14px; }
 .btn { flex: 1; min-height: 38px; padding: 0 12px; border-radius: var(--r); background: var(--raised); border: 1px solid var(--line); }
+.act { display: grid; gap: 6px; }
 .btn:hover:not(:disabled) { border-color: var(--soft); }
 
 .field { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
