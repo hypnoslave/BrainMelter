@@ -1,0 +1,5 @@
+# Readable export code: only the encrypted export.locked.js is published
+private/
+# Reference recordings and local settings
+*.mp4
+.claude/

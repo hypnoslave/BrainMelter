@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MidasSpiral</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Caveat:wght@400..700&family=Familjen+Grotesk:wght@400;500;600;700&family=Figtree:ital,wght@0,300..900;1,300..900&family=Gloock&family=Space+Mono:ital,wght@0,400;0,700;1,400;1,700&family=Unbounded:wght@200..900&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="app">
+  <section class="stage" id="stage" aria-label="Preview">
+    <canvas id="view" aria-label="Animated pattern preview"></canvas>
+    <p class="hint" id="hint">Drag to bend the pattern. Double-click to turn it to gold.</p>
+    <div class="recbar" id="recbar" hidden>
+      <span id="rectext">Recording</span>
+      <progress id="recprog" max="1" value="0"></progress>
+      <button type="button" id="reccancel">Cancel</button>
+    </div>
+  </section>
+
+  <section class="time" aria-label="Word timeline">
+    <div class="transport">
+      <button type="button" id="play" class="round" aria-label="Pause"></button>
+      <span class="clock" id="clock">0.0 s</span>
+      <span class="spacer"></span>
+      <div class="seg" id="frames" role="radiogroup" aria-label="Frame shape"></div>
+      <span class="custom" id="custom" hidden></span>
+      <button type="button" id="full" class="quiet">Full screen</button>
+    </div>
+    <div class="scroller" id="scroller"><div class="track" id="track"></div></div>
+  </section>
+
+  <aside class="panel" aria-label="Customise">
+    <header class="top">
+      <h1>MidasSpiral</h1>
+      <button type="button" id="undo" class="quiet" disabled>Undo</button>
+      <button type="button" id="export" class="gold">Make video</button>
+    </header>
+    <div class="patterns" id="patterns" role="radiogroup" aria-label="Pattern"></div>
+    <div class="tabs" id="tabs" role="tablist"></div>
+    <p class="risk" id="risk" hidden>These settings flash more than 3 times a second, which can trigger seizures in some people.</p>
+    <div class="body" id="body" role="tabpanel"></div>
+  </aside>
+</main>
+
+<dialog id="dlg" aria-labelledby="dlgtitle">
+  <form method="dialog">
+    <h2 id="dlgtitle">Make video</h2>
+    <div id="dlgbody"></div>
+    <p class="note" id="dlgnote"></p>
+    <p class="risk" id="dlgrisk" hidden>This video flashes more than 3 times a second, which can trigger seizures in some people. Warn viewers or slow it down.</p>
+    <div class="row end">
+      <button type="button" class="quiet" id="still">Save still image</button>
+      <span class="spacer"></span>
+      <button class="quiet" value="close">Close</button>
+      <button type="button" class="gold" id="record">Record</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="lock" aria-labelledby="locktitle">
+  <form id="lockform">
+    <h2 id="locktitle">Export is locked</h2>
+    <label class="secret">Password
+      <input type="password" id="password" autocomplete="current-password" required aria-describedby="lockerror">
+    </label>
+    <p class="risk" id="lockerror" role="alert" hidden>That password is not right. Try again.</p>
+    <div class="row end">
+      <span class="spacer"></span>
+      <button type="button" class="quiet" id="lockclose">Close</button>
+      <button class="gold" id="unlock">Unlock</button>
+    </div>
+  </form>
+</dialog>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="render.js"></script>
+<script src="export.locked.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

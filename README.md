@@ -1,0 +1,14 @@
+# MidasSpiral
+
+A browser studio for animated spirals and hearts. Edit colours, shape, timing and words, then export a looping MP4.
+
+No build step: open `index.html`, or serve the folder with any static host such as GitHub Pages.
+
+**Photosensitivity warning:** fast, high-contrast patterns can trigger seizures in some people.
+
+## Export password
+
+Export code is published only in encrypted form, in `export.locked.js`. The password decrypts it in the browser.
+
+- `node lock-export.mjs` sets or changes the password. It needs the readable source, `private/export.js`, which is not in this repository.
+- `node lock-export.mjs --restore` rebuilds that source from `export.locked.js` and the password.
