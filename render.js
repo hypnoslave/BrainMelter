@@ -838,13 +838,26 @@ function messageAt(words, t) {
   }
   return null;
 }
+/* Browsers without letter spacing for canvas text get it letter by letter. Joined scripts stay as they are, since gaps would tear them apart. */
+const JOINED = /[\u0590-\u08ff\u0900-\u0dff\ufb1d-\ufdff\ufe70-\ufeff]/;
+const lettersOf = text => (window.Intl?.Segmenter ? Array.from(new Intl.Segmenter().segment(text), x => x.segment) : [...text]);
+const spaced = (ctx, text) => (ctx.gapByHand && !JOINED.test(text) ? ctx.gapByHand : 0);
+function widthOf(ctx, text) { const gap = spaced(ctx, text); return ctx.measureText(text).width + (gap ? gap * lettersOf(text).length : 0); }
+/* draw: 'fillText' or 'strokeText' */
+function putText(ctx, draw, text, x, y) {
+  const gap = spaced(ctx, text);
+  if (!gap) return ctx[draw](text, x, y);
+  let before = '';
+  // Each place is measured from the start of the line, which keeps the kerning between the letters.
+  lettersOf(text).forEach((letter, i) => { before += letter; ctx[draw](letter, x + ctx.measureText(before).width - ctx.measureText(letter).width + i * gap, y); });
+}
 function wrap(ctx, text, max) {
   const lines = [];
   for (const para of text.split('\n')) {
     let line = '';
     for (const word of para.split(/\s+/)) {
       const next = line ? line + ' ' + word : word;
-      if (line && ctx.measureText(next).width > max) { lines.push(line); line = word; } else line = next;
+      if (line && widthOf(ctx, next) > max) { lines.push(line); line = word; } else line = next;
     }
     lines.push(line);
   }
@@ -899,14 +912,14 @@ function drawWords(ctx, W, H, words, time) {
   const max = W * s.width;
   const setFont = px => {
     ctx.font = fontCss(s, px);
-    if ('letterSpacing' in ctx) ctx.letterSpacing = s.spacing * px + 'px';
+    if ('letterSpacing' in ctx) ctx.letterSpacing = s.spacing * px + 'px'; else ctx.gapByHand = s.spacing * px;
   };
   setFont(size);
   if (s.fit) {
-    const widest = Math.max(...text.split(/\s+/).map(x => ctx.measureText(x).width));
+    const widest = Math.max(...text.split(/\s+/).map(x => widthOf(ctx, x)));
     if (widest > max) { size *= max / widest; setFont(size); }
   }
-  const lines = wrap(ctx, text, max), widths = lines.map(x => ctx.measureText(x).width), block = Math.max(...widths);
+  const lines = wrap(ctx, text, max), widths = lines.map(x => widthOf(ctx, x)), block = Math.max(...widths);
   const lh = size * s.line, boxH = m.type ? size * s.boxHeight : 0, gap = m.type ? size * s.boxGap : 0;
   const top = -(lines.length * lh + gap + boxH) / 2;
 
@@ -930,11 +943,11 @@ function drawWords(ctx, W, H, words, time) {
     if (s.outline > 0) {
       ctx.lineWidth = size * .28 * s.outline;
       ctx.strokeStyle = s.outlineColor;
-      ctx.strokeText(part, x, y);
+      putText(ctx, 'strokeText', part, x, y);
       shade(false);
     }
     ctx.fillStyle = s.color;
-    ctx.fillText(part, x, y);
+    putText(ctx, 'fillText', part, x, y);
     shade(false);
   });
 
@@ -955,13 +968,13 @@ function drawWords(ctx, W, H, words, time) {
     setFont(size * s.boxText);
     ctx.fillStyle = s.boxColor;
     const flat = cased((m.answer || m.text).replace(/\s+/g, ' ')), n = Math.floor(Math.max(0, t - s.typeDelay) * s.typeSpeed);
-    const typed = flat.slice(0, n), tw = ctx.measureText(typed).width, pad = size * .35;
+    const typed = flat.slice(0, n), tw = widthOf(ctx, typed), pad = size * .35;
     const x0 = tw > bw - pad * 2 ? bw / 2 - pad - tw : -tw / 2;
-    ctx.fillText(typed, x0, mid);
+    putText(ctx, 'fillText', typed, x0, mid);
     if (!typed && s.holder) {
       ctx.globalAlpha = a * s.holderFade;
       const hint = cased(s.holder);
-      ctx.fillText(hint, -ctx.measureText(hint).width / 2, mid);
+      putText(ctx, 'fillText', hint, -widthOf(ctx, hint) / 2, mid);
       ctx.globalAlpha = a;
     }
     if (s.cursor && t % (s.cursorOn + s.cursorOff) < s.cursorOn) {

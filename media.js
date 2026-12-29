@@ -205,7 +205,7 @@ function fetchFiles() {
     if (!id || id in files || opening[id]) continue;
     opening[id] = (async () => {
       let blob = null;
-      try { ({ blob } = await database('readonly', s => s.get(id))); files[id] = await readFile(blob, l.media); } catch { files[id] = null; }
+      try { ({ blob } = await fileOf(id)); files[id] = await readFile(blob, l.media); } catch { files[id] = null; }
       delete opening[id];
       if (files[id]?.kind === 'video') readFilmSound(id, blob);
       refresh();
@@ -213,6 +213,12 @@ function fetchFiles() {
   }
   return Promise.all(Object.values(opening));
 }
+
+/* Files that are being read right now. Whoever needs them all waits for `allRead`. */
+const reading = new Set();
+function whileReading(job) { const done = () => reading.delete(job); reading.add(job); job.then(done, done); return job; }
+const stillReading = () => reading.size > 0 || [fetching, opening].some(x => Object.keys(x).length);
+async function allRead() { while (stillReading()) await Promise.allSettled([...reading, ...Object.values(fetching), ...Object.values(opening)]); }
 
 /* ---------- adding files ---------- */
 const ENDINGS = { image: /\.(png|jpe?g|gif|webp|avif|svg|bmp|ico|heic|heif)$/i, video: /\.(mp4|m4v|mov|webm|mkv|ogv|3gp)$/i, audio: /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac|weba)$/i };
@@ -223,36 +229,38 @@ async function takeIn(file, kind) {
   files[id] = f;
   // Small ones are copied first: some browsers lose the link to the original when it is moved or changed.
   const blob = file.size < 5e7 ? new Blob([await file.arrayBuffer()], { type: file.type }) : file;
-  database('readwrite', s => s.put({ name: file.name, blob }, id)).catch(() => toast('No room to keep this file: it stays until you close the page'));
+  keepFile(id, { name: file.name, blob });
   if (f.kind === 'video') readFilmSound(id, blob);
   return { id, media: f.kind };
 }
-/* The first sound becomes the music, the next ones lie over it. */
-async function addTune(file, quiet) {
-  const place = S.sound.music.file ? 'new' : 'music';
-  if (!await addSound(place, file, file.name, quiet)) return false;
+/* The first sound becomes the music, the next ones lie over it. Gives the reason when it did not work. */
+async function addTune(file) {
+  const place = S.sound.music.file ? 'new' : 'music', wrong = await addSound(place, file, file.name);
+  if (wrong) return wrong;
   chosen.Sound = place === 'new' ? 'More sounds' : 'Music'; openTab('Sound'); toast('Sound added');
-  return true;
 }
 /* Any number of files at once, from the file picker, dropped on the page or pasted. `swap` is the layer whose file gets replaced. */
-async function addFiles(list, swap = null) {
+const addFiles = (list, swap = null) => whileReading(addEach([...list], swap));
+async function addEach(list, swap) {
+  const nth = S.mix.indexOf(swap), wrong = new Map(); // reason: names of the files it stopped
   let added = 0;
   for (const file of list) {
-    const kind = kindOf(file);
-    if (!kind) { toast(`${file.name || 'This file'} is not a picture, video or sound`); continue; }
-    if (file.size > 5e8) { toast(`${file.name} is over 500 MB. Choose a shorter one.`); continue; }
-    if (kind === 'audio' && !swap) { toast('Reading the sound'); if (await addTune(file)) added++; continue; }
-    if (!swap && S.mix.length + 1 >= MAX_LAYERS) { toast(`That is all ${MAX_LAYERS} layers. Remove one first.`); break; }
+    const kind = kindOf(file), no = why => { wrong.set(why, [...wrong.get(why) || [], file.name || 'the pasted file']); };
+    if (!kind || (swap && kind === 'audio')) { no(swap ? 'not a picture or video' : 'not a picture, video or sound'); continue; }
+    if (file.size > 5e8) { no('over 500 MB'); continue; }
+    if (kind === 'audio') { toast('Reading the sound'); const why = await addTune(file); if (why) no(why); else added++; continue; }
+    if (!swap && S.mix.length + 1 >= MAX_LAYERS) { no(`all ${MAX_LAYERS} layers are in use`); continue; }
     toast('Reading the file');
     let got;
     try { got = await takeIn(file, kind); } catch {
-      if (kind === 'video' && !swap && await addTune(file, true)) { added++; continue; } // a video file with only sound in it
-      toast(kind === 'video' ? 'This browser cannot play that video. MP4 with H.264 works everywhere.' : 'This browser cannot open that picture'); continue;
+      if (kind === 'video' && !swap && !await addTune(file)) { added++; continue; } // a video file with only sound in it
+      no(kind === 'video' ? 'this browser cannot play that video, but MP4 with H.264 works everywhere' : 'this browser cannot open that picture'); continue;
     }
     commit();
     if (swap) {
-      if (!S.mix.includes(swap)) return;
-      Object.assign(swap.looks.file, { file: got.id, name: file.name.slice(0, 200), media: got.media, from: 0 });
+      const home = S.mix[nth]?.looks.file; // Undo may have drawn up the layers anew while the file was read
+      if (!home) { no('its layer is gone'); continue; }
+      Object.assign(home, { file: got.id, name: file.name.slice(0, 200), media: got.media, from: 0 });
     } else {
       S.mix.push(newFileLayer(got.id, file.name || 'Pasted picture', got.media));
       layer = S.mix.length; asking = false; added++;
@@ -263,6 +271,10 @@ async function addFiles(list, swap = null) {
     refresh(); openTab('Mix');
     toast(swap ? 'File replaced' : `Added. Drag it on the preview, ${phone.matches ? 'pinch' : 'scroll'} to resize.`);
     if (swap) break;
+  }
+  if (wrong.size) {
+    const names = all => all.slice(0, 3).join(', ') + (all.length > 3 ? ` and ${all.length - 3} more` : '');
+    toast(`${added ? `${added} added. ` : ''}Not added: ${[...wrong].map(([why, all]) => `${names(all)} (${why})`).join(', ')}`, true);
   }
   return added;
 }
@@ -293,7 +305,8 @@ document.getElementById('ownfile').onchange = async e => {
     if (!rec && !document.querySelector('dialog[open]')) addFiles([...e.dataTransfer.files]);
   });
   addEventListener('paste', e => {
-    const list = [...e.clipboardData?.files || []];
+    const list = [...e.clipboardData?.files || []], field = e.target.closest?.('textarea, input:not([type=range], [type=checkbox], [type=color])');
+    if (field && e.clipboardData.types.includes('text/plain')) return; // office programs add a picture of the copied text
     if (list.length && !rec && !document.querySelector('dialog[open]')) { e.preventDefault(); addFiles(list); }
   });
 }
@@ -537,9 +550,11 @@ function bringUp(m) { arrange(() => { m.under = false; S.mix = [...S.mix.filter(
 const usedFiles = s => [...new Map([s.sound.music, s.sound.voice, ...s.sound.more, ...s.mix.filter(m => m.pattern === 'file').map(m => m.looks.file)].filter(o => o.file).map(o => [o.file, o.name]))];
 async function packFiles(s) {
   const out = [];
+  out.missing = [];
   for (const [id, name] of usedFiles(s)) {
-    const got = await database('readonly', st => st.get(id)).catch(() => null);
-    if (got) out.push({ name: `files/${id}/${(name || 'file').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').slice(-120)}`, blob: got.blob || new Blob([got.data]) });
+    const got = await fileOf(id).catch(() => null);
+    if (!got) out.missing.push(name || 'a file');
+    else out.push({ name: `files/${id}/${(name || 'file').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').slice(-120)}`, blob: got.blob || new Blob([got.data]) });
   }
   return out;
 }
@@ -600,7 +615,7 @@ async function openSettings(file) {
     if (!name) continue;
     const got = await zip.get(name)(5e8), ending = name.split('.').pop().toLowerCase(), fresh = newId();
     const type = { svg: 'image/svg+xml', png: 'image/png', webp: 'image/webp', avif: 'image/avif', gif: 'image/gif', jpg: 'image/jpeg', jpeg: 'image/jpeg', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime' }[ending] || '';
-    await database('readwrite', st => st.put({ name: name.split('/').pop(), blob: got.slice(0, got.size, type) }, fresh));
+    await keepFile(fresh, { name: name.split('/').pop(), blob: got.slice(0, got.size, type) });
     for (const o of [s.sound.music, s.sound.voice, ...s.sound.more, ...s.mix.map(m => m.looks.file)]) if (o?.file === id) o.file = fresh;
   }
   return s;

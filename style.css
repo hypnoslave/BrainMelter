@@ -79,7 +79,7 @@ h1, h2, p { margin: 0; }
 progress { width: 120px; height: 6px; accent-color: var(--gold); }
 
 /* timeline */
-.time { grid-area: time; background: var(--surface); border-top: 1px solid var(--line); min-width: 0; }
+.time { grid-area: time; background: var(--surface); border-top: 1px solid var(--line); min-width: 0; container: time / inline-size; }
 .transport { display: flex; align-items: center; gap: 12px; padding: 10px 16px 6px; }
 .spacer { flex: 1; }
 .round { width: 40px; height: 40px; border-radius: 50%; background: var(--ink); color: var(--surface); display: grid; place-items: center; flex: none; }
@@ -88,6 +88,9 @@ progress { width: 120px; height: 6px; accent-color: var(--gold); }
 .quiet { min-height: 36px; padding: 0 12px; border-radius: var(--r); white-space: nowrap; }
 .quiet:hover:not(:disabled) { background: var(--raised); }
 .gold { min-height: 38px; padding: 0 16px; border-radius: var(--r); background: var(--gold); color: var(--gold-ink); font-weight: 700; white-space: nowrap; }
+.step { display: grid; place-items: center; width: 38px; padding: 0; flex: none; }
+.step svg { width: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#redo svg { transform: scaleX(-1); }
 .gold:hover { filter: brightness(1.06); }
 .quiet:active, .gold:active, .round:active { transform: scale(.97); }
 
@@ -105,7 +108,10 @@ progress { width: 120px; height: 6px; accent-color: var(--gold); }
 }
 .clip.sel { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 .pull { position: relative; flex: none; width: 0; z-index: 2; touch-action: none; }
-.pull::before { content: ""; position: absolute; inset: 0 -8px; cursor: ew-resize; }
+/* --room is half of what the handle belongs to, so handles close together leave each other a part to hold. */
+.pull { --reach: 14px; }
+.pull::before { content: ""; position: absolute; inset: 0 -4px 0 calc(-1 * clamp(4px, var(--room, 99px), var(--reach))); cursor: ew-resize; }
+.pull.rest::before { inset: 0 calc(-1 * var(--reach)) 0 calc(-1 * min(var(--room, 0px), 8px)); }
 .pull::after { content: ""; position: absolute; left: -7px; top: 14px; height: 24px; width: 3px; border-radius: 3px; background: var(--soft); pointer-events: none; }
 .pull.rest::after { left: -1px; opacity: .45; }
 .space { flex: none; height: 52px; }
@@ -118,6 +124,22 @@ progress { width: 120px; height: 6px; accent-color: var(--gold); }
 #sound { display: grid; place-items: center; width: 44px; padding: 0; }
 #sound svg { width: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 #sound.off .on, #sound:not(.off) .off { display: none; }
+/* A narrow window: first the name of the full screen button goes, then the frame shapes get a row of their own. */
+@container time (max-width: 700px) {
+  #full { display: grid; place-items: center; width: 44px; padding: 0; }
+  #full svg { display: block; width: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  #full span { display: none; }
+}
+@container time (max-width: 580px) {
+  .transport { flex-wrap: wrap; }
+  #frames { order: 1; flex: 1 0 auto; }
+  .custom { order: 2; }
+}
+@container time (max-width: 860px) {
+  .transport:has(.custom:not([hidden])) { flex-wrap: wrap; }
+  .transport:has(.custom:not([hidden])) #frames { order: 1; }
+  .transport:has(.custom:not([hidden])) .custom { order: 2; }
+}
 .rail { flex: 0 0 100%; }
 .panel { grid-area: panel; background: var(--surface); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
 .top { display: flex; align-items: center; gap: 4px; padding: 14px 20px; }
@@ -240,7 +262,21 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 0; width: 100%; }
 dialog { max-height: calc(100dvh - 32px); overflow-y: auto; border: 0; border-radius: 16px; background: var(--surface); color: var(--ink); width: min(440px, calc(100vw - 32px)); padding: 24px; }
 dialog::backdrop { background: rgb(0 0 0 / .5); }
 dialog h2 { font-size: 20px; margin-bottom: 18px; }
-#dlgbody { display: grid; gap: 18px; margin-bottom: 16px; }
+/* The settings scroll between the title and the buttons, so the button that makes the video is always in sight. */
+#dlg { padding: 0; overflow: hidden; }
+#dlg form { display: flex; flex-direction: column; max-height: calc(100dvh - 32px); }
+#dlg h2 { margin: 0; padding: 20px 24px 14px; }
+#dlgbody { display: grid; gap: 18px; min-height: 0; padding: 2px 24px 18px; overflow-y: auto; overscroll-behavior: contain; }
+.foot { flex: none; padding: 14px 24px 18px; border-top: 1px solid var(--line); }
+.foot .row { margin-top: 12px; }
+@media (max-height: 560px) {
+  /* Too low for that: everything scrolls, and only the buttons stay. */
+  #dlg form { overflow-y: auto; }
+  #dlgbody { flex: none; overflow: visible; }
+  .foot { display: contents; }
+  .foot > :not(.end) { margin-inline: 24px; }
+  .foot .end { position: sticky; bottom: 0; padding: 10px 24px; background: var(--surface); border-top: 1px solid var(--line); }
+}
 
 .toast {
   position: fixed; top: 24px; left: 50%; transform: translate(-50%, -20px); opacity: 0; pointer-events: none;
@@ -272,7 +308,7 @@ dialog h2 { font-size: 20px; margin-bottom: 18px; }
   .check { min-height: 44px; }
   .check input { width: 24px; height: 24px; }
   .pals i { height: 44px; }
-  .pull::before { inset: 0 -15px; }
+  .pull { --reach: 24px; }
   .leave { min-height: 44px; }
 }
 
@@ -287,6 +323,7 @@ dialog h2 { font-size: 20px; margin-bottom: 18px; }
   .panel, .time { display: contents; }
   .top { grid-area: top; padding: calc(4px + env(safe-area-inset-top)) 12px 4px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
   .top h1 { font-size: 18px; }
+  .step { width: 40px; }
   .top .gold { min-height: 40px; }
 
   /* on the preview: layers on the left, play and full screen on the right */
@@ -336,10 +373,10 @@ dialog h2 { font-size: 20px; margin-bottom: 18px; }
   /* The height leaves at least a small preview, however short the screen. */
   .body {
     grid-area: body; background: var(--surface); padding: 8px 16px 0; gap: 12px; overscroll-behavior: contain;
-    height: max(0px, min(var(--vh, 100dvh) * var(--share, .38), var(--vh, 100dvh) - var(--keep, 300px))); transition: height .25s var(--ease);
+    height: max(0px, min(var(--vh, 100dvh) * var(--share, .3), var(--vh, 100dvh) - var(--keep, 300px))); transition: height .25s var(--ease);
   }
   [data-tab=Words] .body { --keep: 370px; }
-  @media (orientation: portrait), (min-height: 521px) {
+  @media not all and (max-height: 520px) and (min-width: 500px) and (min-aspect-ratio: 3/2) {
     .folded .body { padding: 0; }
     .folded .body > *, .folded .body::after { display: none; }
   }
@@ -376,9 +413,21 @@ dialog h2 { font-size: 20px; margin-bottom: 18px; }
   .typing :is(.top, .tabs, .sheet, .scroller, .layers, .transport) { display: none !important; }
   .app.typing .body { height: calc(var(--vh, 100dvh) * .56); transition: none; }
 }
-@media (max-width: 359px) { .tabs button { font-size: 11px; } .top .gold { padding-inline: 10px; } .top .quiet { padding-inline: 8px; } }
-/* phone held sideways: preview left, settings right */
-@media (max-width: 860px) and (max-height: 520px) and (orientation: landscape), (max-height: 520px) and (pointer: coarse) and (orientation: landscape) {
+@media (max-width: 359px) { .tabs button { font-size: 11px; } }
+/* Little room beside the name: its second line breaks instead of running under the buttons. */
+@media (max-width: 379px), (max-width: 700px) and (max-height: 520px) and (min-aspect-ratio: 3/2) {
+  .top { padding-left: 12px; padding-right: 8px; gap: 2px; }
+  .top h1 { font-size: 16px; }
+  .top .gold { padding-inline: 10px; }
+  .name p { font-size: 11px; line-height: 1.1; white-space: normal; text-wrap: balance; }
+}
+@media (max-width: 480px) {
+  #dlg h2, #dlgbody, .foot { padding-inline: 16px; }
+  .foot .row { gap: 6px; }
+  .foot .quiet { padding: 0 8px; }
+}
+/* phone held sideways: preview left, settings right. An upright phone with its keyboard open is wider than high too, but never this much. */
+@media (max-height: 520px) and (min-width: 500px) and (min-aspect-ratio: 3/2) and (max-width: 860px), (max-height: 520px) and (min-width: 500px) and (min-aspect-ratio: 3/2) and (pointer: coarse) {
   .app { grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr) minmax(0, 52%); grid-template-areas: "stage top" "stage sheet" "stage body" "stage nav"; }
   .app[data-tab=Words] { grid-template-areas: "stage top" "stage sheet" "stage body" "time nav"; }
   .top, .sheet, .body, .tabs, .typing .body { border-left: 1px solid var(--line); }

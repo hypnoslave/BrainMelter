@@ -12,6 +12,7 @@ The first spiral has one set of colours for every type. A second overlapping spi
 - **Sound:** music from a file, your own voice, up to twelve more sounds, the sound of your videos, a binaural, pulsing or steady tone with noise, and a beat sound. It plays with the preview and goes into the video.
 - **Beat:** set, tap or find the tempo in the music. The picture, the words and every animated value can follow it.
 - **Share link:** the whole design is packed into the link after the `#`, which browsers do not send to the server. Your own files are not in it.
+- **Nothing gets lost:** Undo and Redo go through every change. A design that a shared link or another open tab takes the place of is kept, and the File tab brings it back.
 
 On phones the tabs sit at the bottom and each one shows its settings in short groups. Drag the preview to bend the pattern, pinch to zoom and turn it, and drag the handle to resize the settings.
 

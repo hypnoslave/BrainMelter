@@ -4,6 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>BrainMelter</title>
+<meta name="description" content="Make hypnotic spirals, hearts and stars in your browser: your own colours, words, pictures and sound, then save them as a video or GIF.">
+<!-- What chat apps show for a link. They need full addresses. -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="BrainMelter">
+<meta property="og:title" content="BrainMelter">
+<meta property="og:description" content="Make hypnotic spirals with your own colours, words, pictures and sound. Ordered by Master Midas.">
+<meta property="og:url" content="https://hypnoslave.github.io/BrainMelter/">
+<meta property="og:image" content="https://hypnoslave.github.io/BrainMelter/icons/share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A gold and black spiral with the name BrainMelter">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/app-192.png">
 <link rel="apple-touch-icon" href="icons/apple-180.png">
@@ -13,7 +25,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Caveat:wght@400..700&family=Familjen+Grotesk:wght@400;500;600;700&family=Figtree:ital,wght@0,300..900;1,300..900&family=Gloock&family=Space+Mono:ital,wght@0,400;0,700;1,400;1,700&family=Unbounded:wght@200..900&display=swap">
 <!-- Raise v whenever these files change, so a browser never mixes old and new ones. -->
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
 <main class="app" id="app">
@@ -48,7 +60,8 @@
         <h1>BrainMelter</h1>
         <p>Ordered by Master Midas</p>
       </div>
-      <button type="button" id="undo" class="quiet" disabled>Undo</button>
+      <button type="button" id="undo" class="quiet step" aria-label="Undo" title="Undo" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.500 4L4 7.500 7.500 11M4 7.500h7.500a4.500 4.500 0 0 1 0 9H7"/></svg></button>
+      <button type="button" id="redo" class="quiet step" aria-label="Redo" title="Redo" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.500 4L4 7.500 7.500 11M4 7.500h7.500a4.500 4.500 0 0 1 0 9H7"/></svg></button>
       <button type="button" id="export" class="gold">Make video</button>
     </header>
     <div class="patterns" id="patterns" role="radiogroup" aria-label="Pattern"></div>
@@ -67,13 +80,16 @@
   <form method="dialog">
     <h2 id="dlgtitle">Make video</h2>
     <div id="dlgbody"></div>
-    <p class="note" id="dlgnote"></p>
-    <p class="risk" id="dlgrisk" hidden>This video flashes more than 3 times a second, which can trigger seizures in some people. Warn viewers or slow it down.</p>
-    <div class="row end">
-      <button type="button" class="quiet" id="still">Save still image</button>
-      <span class="spacer"></span>
-      <button class="quiet" value="close">Close</button>
-      <button type="button" class="gold" id="record">Record</button>
+    <div class="foot">
+      <p class="note" id="dlgnote" role="status"></p>
+      <div class="row wrap" id="dlghelp" hidden></div>
+      <p class="risk" id="dlgrisk" hidden>This video flashes more than 3 times a second, which can trigger seizures in some people. Warn viewers or slow it down.</p>
+      <div class="row end">
+        <button type="button" class="quiet" id="still">Save image</button>
+        <span class="spacer"></span>
+        <button class="quiet" value="close">Close</button>
+        <button type="button" class="gold" id="record" autofocus>Record</button>
+      </div>
     </div>
   </form>
 </dialog>
@@ -105,11 +121,11 @@
 <input type="file" id="soundfile" accept="audio/*,video/mp4,video/webm,.mp3,.m4a,.wav,.ogg,.flac" hidden>
 <div class="toast" id="toast" role="status"></div>
 
-<script src="render.js?v=9"></script>
-<script src="sound.js?v=9"></script>
-<script src="media.js?v=9"></script>
+<script src="render.js?v=10"></script>
+<script src="sound.js?v=10"></script>
+<script src="media.js?v=10"></script>
 <script src="export.locked.js"></script>
-<script src="export.code.js?v=9"></script>
-<script src="app.js?v=9"></script>
+<script src="export.code.js?v=10"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>

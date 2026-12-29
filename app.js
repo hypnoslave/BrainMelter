@@ -280,6 +280,7 @@ function normalise(s) {
   share(s);
   return s;
 }
+function stored(key) { try { return localStorage.getItem(key); } catch { return null; } }
 function load() {
   try {
     const text = localStorage.getItem(KEY), s = JSON.parse(text);
@@ -289,6 +290,8 @@ function load() {
   } catch { /* unreadable save: start fresh */ }
   return defaults();
 }
+/* What this tab last read or wrote in the storage that all tabs share. Anything else there comes from another tab. */
+let known = stored(KEY), saving = true, told = false;
 let S = load();
 let tab = 'Colour', band = 0, msg = 0, playing = !matchMedia('(prefers-reduced-motion: reduce)').matches;
 const calm = !playing;
@@ -305,7 +308,7 @@ const kindName = x => (x.pattern === 'file' ? MEDIA[x.look.media] : PATTERNS[x.p
 const styleNow = () => S.words.items[msg]?.own || S.words.style;
 
 /* Undo keeps whole snapshots; edits closer than 500 ms count as one step. */
-let history = [], saved = JSON.stringify(S), saveTimer;
+let history = [], ahead = [], saved = JSON.stringify(S), saveTimer;
 function changed() {
   share(S);
   keepTime(S);
@@ -320,20 +323,64 @@ function commit() {
   if (now === saved) return;
   history.push(saved);
   if (history.length > 80) history.shift();
+  ahead.length = 0;
   saved = now;
-  try { localStorage.setItem(KEY, now); } catch { /* storage blocked: the page still works */ }
-  $('undo').disabled = false;
+  store(); showSteps();
   loadFonts();
 }
-function undo() {
+/* One step back, or forward again: takes a snapshot from one list and puts the present one on the other. */
+function travel(from, to) {
   commit();
-  if (!history.length) return;
-  saved = history.pop();
+  if (!from.length) return;
+  to.push(saved);
+  saved = from.pop();
   S = JSON.parse(saved);
-  try { localStorage.setItem(KEY, saved); } catch { /* as above */ }
-  $('undo').disabled = !history.length;
+  store(); showSteps();
   wipe = null;
   refresh();
+}
+const undo = () => travel(history, ahead), redo = () => travel(ahead, history);
+function showSteps() { $('undo').disabled = !history.length; $('redo').disabled = !ahead.length; }
+
+/* ---------- keeping designs ---------- */
+const OWN = KEY + '.own', SHARED = KEY + '.shared', BY = KEY + '.by'; // earlier designs, the shared one opened last, and the tab that saved last
+const thisTab = Math.random().toString(36).slice(2, 10);
+/* Saves the design. When another tab has saved one in the meantime, that one goes to the earlier designs instead of getting lost. */
+function store() {
+  try {
+    const there = localStorage.getItem(KEY);
+    if (there && there !== known && there !== saved) {
+      keepDesign(there, localStorage.getItem(BY));
+      if (!told) toast(`BrainMelter is open in another tab too. The design from there is kept under ${phone.matches ? 'Pattern, All settings' : 'File'}.`, true);
+      told = true;
+    }
+    localStorage.setItem(KEY, saved); localStorage.setItem(BY, thisTab);
+    known = saved; saving = true;
+  } catch {
+    if (saving) toast('This browser cannot save your design, so it is gone when you close the page. Export all settings to keep it.', true);
+    saving = false;
+  }
+}
+/* Designs that something else took the place of, oldest first: { text, at: time, by: other tab }. Before, this was a single design. */
+function keptDesigns() {
+  try { const v = JSON.parse(localStorage.getItem(OWN)); return Array.isArray(v) ? v : v ? [{ text: JSON.stringify(v), at: 0 }] : []; } catch { return []; }
+}
+function keepDesign(text, by = '') {
+  const list = keptDesigns().filter(x => x.text !== text && !(by && x.by === by)); // one for each tab
+  list.push({ text, at: Date.now(), by });
+  if (list.length > 6) list.splice(1, list.length - 6); // the oldest is most likely the one with the most work in it
+  localStorage.setItem(OWN, JSON.stringify(list));
+}
+/* A shared design that nobody changed need not be kept: its link still opens it. */
+const keepPresent = () => { if (stored(SHARED) !== saved) keepDesign(saved); };
+function bringBack(x) {
+  commit();
+  try {
+    keepPresent();
+    const list = keptDesigns().filter(o => o.text !== x.text);
+    if (list.length) localStorage.setItem(OWN, JSON.stringify(list)); else localStorage.removeItem(OWN);
+  } catch { /* storage full: Undo still has it */ }
+  replaceAll(normalise(JSON.parse(x.text)), 'Your design is back');
 }
 
 /* Canvas text does not trigger web font loading by itself, and accented letters live in separate font files. */
@@ -361,7 +408,7 @@ function pushSec(b, D) {
 /* How hard the beat pushes at a moment, 0..1. */
 function beatAt(b, t, D) {
   if (!b.on) return 0;
-  return b.follow === 'music' ? bassAt(t) : pulseAt(b.pulse, b.sharp, (t - b.shift) / pushSec(b, D));
+  return followsBass(b) ? bassAt(t) : pulseAt(b.pulse, b.sharp, (t - b.shift) / pushSec(b, D));
 }
 
 /* ---------- flash safety: warn, never block ---------- */
@@ -374,7 +421,7 @@ function flashGuess(s) {
   const limit = 1 / 3;
   const fast = (o, l) => Object.entries(o.mods || {}).some(([key, m]) => m.sec < limit && !(l && idle(l, key)));
   const words = s.words?.on && s.words.items.some(m => { const st = m.own || s.words.style; return fast(st) || (st.blink && st.blinkOn + st.blinkOff < limit); });
-  const b = s.beat, pulses = b?.on && b.follow === 'tempo' ? b.bpm / 60 / b.every * (b.pulse === 'heart' ? 2 : 1) : 0;
+  const b = s.beat, pulses = b?.on && !followsBass(b) ? b.bpm / 60 / b.every * (b.pulse === 'heart' ? 2 : 1) : 0;
   const jolt = pulses > 3 && (Math.abs(b.bright) >= .1 || b.glow >= .3 || Math.abs(b.hue) >= 30);
   return !!words || jolt || fast(s.fx) || stack(s).filter(shown).some(({ look: l, mix }) => {
     const top = k => Math.max(Math.abs(l[k]), Math.abs(l.mods?.[k]?.to ?? 0));
@@ -501,7 +548,7 @@ const swellOf = l => (l.travel === 'forever' ? 0 : 1);
 /* Speeds are added up step by step, so changing or animating a speed never makes the picture jump. */
 function advance(c, l, dt, D = 0, fix = {}, beat = S.beat) {
   // Spinning in steps: faster on the beat and slower between, the same distance overall.
-  const mean = beat?.on && beat.push && (beat.follow === 'music' ? bassMean() : pulseMean(beat.pulse, beat.sharp));
+  const mean = beat?.on && beat.push && (followsBass(beat) ? bassMean() : pulseMean(beat.pulse, beat.sharp));
   const go = mean ? 1 + beat.push * (beatAt(beat, c.all, D) / mean - 1) : 1;
   if (l.travel === 'both') {
     // A looped video gets whole round trips, so it ends where it started.
@@ -632,8 +679,15 @@ function layout() {
   const pad = full ? 0 : phone.matches ? 8 : 24;
   // On phones: too short to stack Flat / Solid, play and full screen in one column.
   $('app').classList.toggle('short', !full && box.height < ($('sound').hidden ? 215 : 267));
-  let w = box.width - pad * 2, h = box.height - pad * 2;
-  if (!full) { const a = frameRatio(); if (w / h > a) w = h * a; else h = w / a; }
+  const fit = top => {
+    let w = box.width - pad * 2, h = box.height - pad * 2 - top;
+    if (!full) { const a = frameRatio(); if (w / h > a) w = h * a; else h = w / a; }
+    return [w, h];
+  };
+  let top = 0, [w, h] = fit(0);
+  // In a narrow window the picture goes below Flat / Solid instead of under it.
+  if (!full && !phone.matches && (box.width - w) / 2 < $('finish').offsetWidth + 24 && (box.height - h) / 2 < 60) [w, h] = fit(top = 36);
+  $('stage').style.paddingTop = top ? top + 'px' : '';
   const dpr = Math.min(devicePixelRatio || 1, 2);
   view.style.width = w + 'px'; view.style.height = h + 'px';
   const W = Math.max(2, Math.round(w * dpr)), H = Math.max(2, Math.round(h * dpr));
@@ -821,9 +875,9 @@ function choose(label, obj, key, options, after, id = 'c-' + key) {
   s.value = obj[key];
   return el('label', { class: 'pick' }, label, s);
 }
-function check(label, obj, key, after) {
+function check(label, obj, key, after, id = 'c-' + key) {
   return el('label', { class: 'check' },
-    el('input', { type: 'checkbox', id: 'c-' + key, checked: obj[key], onchange: e => { obj[key] = e.target.checked; changed(); after?.(); } }), label);
+    el('input', { type: 'checkbox', id, checked: obj[key], onchange: e => { obj[key] = e.target.checked; changed(); after?.(); } }), label);
 }
 function textCtl(label, obj, key, placeholder = '') {
   return el('label', { class: 'pick' }, label, el('input', { type: 'text', value: obj[key], placeholder, oninput: e => { obj[key] = e.target.value; changed(); } }));
@@ -1542,7 +1596,7 @@ function readSettings(text) {
   };
   const readLooks = (o, keys) => Object.fromEntries(keys.map(k => [k, readLook(o?.looks?.[k], k)]));
   const w = raw.words, style = s => tidy(s, d.words.style, LIMITS.style);
-  return normalise({
+  const s = normalise({
     ...tidy(raw, d), v: d.v, custom: tidy(raw.custom, d.custom, LIMITS.custom), ex: tidy(raw.ex, d.ex, LIMITS.ex), fx: tidy(raw.fx, d.fx, LIMITS.fx),
     beat: tidy(raw.beat, d.beat, LIMITS.beat),
     sound: { ...tidy(raw.sound, d.sound, LIMITS.sound), ...Object.fromEntries(['music', 'voice', 'tone'].map(k => [k, tidy(raw.sound?.[k], d.sound[k], LIMITS.sound)])),
@@ -1558,6 +1612,8 @@ function readSettings(text) {
       items: (Array.isArray(w?.items) ? w.items : d.words.items).slice(0, 300).map(m => ({ ...tidy(m, newMessage(''), LIMITS.item), ...(m?.own ? { own: style(m.own) } : {}) })),
     },
   });
+  if (!s.sound.music.file) s.beat.follow = 'tempo'; // links bring no music, so there is no bass to follow
+  return s;
 }
 /* Swaps everything at once, as a single step for Undo. */
 function replaceAll(s, message) {
@@ -1576,7 +1632,8 @@ async function exportSettings() {
   const json = new Blob([text], { type: 'application/json' }), own = await packFiles(S);
   // With files of the user's own in it, the design becomes a ZIP that holds them too.
   save(own.length ? await packZip([{ name: 'settings.json', blob: json }, ...own]) : json, `brainmelter-settings-${day}.${own.length ? 'zip' : 'json'}`);
-  toast('Settings saved to your downloads');
+  const lost = own.missing.join(', ');
+  toast(lost ? `Settings saved, but without files that are not on this device: ${lost}` : 'Settings saved to your downloads', !!lost);
 }
 $('settingsfile').onchange = async e => {
   const file = e.target.files[0];
@@ -1590,7 +1647,6 @@ $('settingsfile').onchange = async e => {
 /* ---------- share link ----------
    The whole design sits in the link itself, after the #, which browsers never send to the server.
    Only what differs from the defaults goes in, packed small. */
-const OWN = KEY + '.own', SHARED = KEY + '.shared'; // the look from before a shared one was opened, and that shared one
 function lean(o, d) {
   const out = {};
   for (const [k, v] of Object.entries(o)) {
@@ -1608,7 +1664,9 @@ function leanSettings(s) {
   const out = { ...lean({ ...s, looks: undefined, mix: undefined, sound: undefined, words: undefined }, d), looks: looks(s) };
   // Files of the user's own stay on this device, and so do the layers that show them.
   const mix = s.mix.filter(m => m.pattern !== 'file');
-  if (!mix.some(m => m.under)) delete out.over;
+  // How the main pattern mixes with files behind it means nothing without them, and a link must never open an empty picture.
+  if (s.mix.some(m => m.under) && !mix.some(m => m.under)) delete out.over;
+  else if (out.over?.off && mix.every(m => m.off)) delete out.over.off;
   if (mix.length) out.mix = mix.map(m => ({ ...lean({ ...m, looks: undefined, pattern: undefined }, layerDefaults()), pattern: m.pattern, looks: looks(m) }));
   // Of the sound a link carries only the tone and the volume.
   const { tone, volume } = lean(s.sound, d.sound);
@@ -1644,8 +1702,7 @@ async function openLink() {
   try { s = await readLink(hash); } catch { return toast('This link is damaged or incomplete'); }
   commit();
   if (JSON.stringify(leanSettings(S)) === JSON.stringify(leanSettings(s))) return;
-  // Going from one shared design to the next keeps the own look of before.
-  try { if (localStorage.getItem(SHARED) !== saved) localStorage.setItem(OWN, saved); } catch { /* storage blocked: Undo still works */ }
+  try { keepPresent(); } catch { /* storage blocked: Undo still works */ }
   setSound(false);
   const risky = flashRisk(s);
   replaceAll(s, risky ? 'This design flashes quickly, so it is paused. Press play if that is safe for you.' : 'Shared design opened. Undo brings yours back.');
@@ -1659,20 +1716,14 @@ async function shareLink() {
   if (phone.matches && navigator.share) { try { await navigator.share({ title: 'BrainMelter', url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
   try { await navigator.clipboard.writeText(url); toast('Link copied'); } catch { prompt('Copy this link', url); }
 }
-function ownLook() {
-  let text = null;
-  try { text = localStorage.getItem(OWN); } catch { /* storage blocked */ }
-  return text;
-}
 function fileTab() {
   const row = (label, act, note) => el('div', { class: 'act' }, button(label, act), el('p', { class: 'note' }, note));
-  const own = usedFiles(S).length;
+  const own = usedFiles(S).length, kept = keptDesigns().reverse(), day = at => (at ? ' of ' + new Date(at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
   return [
+    ...(saving ? [] : [el('p', { class: 'risk', style: 'margin:0' }, 'This browser cannot save your design. Export all settings before you close the page.')]),
     row('Share a link to this design', shareLink, `Whoever opens the link sees exactly this design and can change their own copy.${own ? ' Your own pictures, videos and sounds are not in it: use the export below for those.' : ''}`),
-    ...(ownLook() ? [row('Bring back my own design', () => {
-      const text = ownLook();
-      localStorage.removeItem(OWN); replaceAll(normalise(JSON.parse(text)), 'Your own design is back');
-    }, 'The one you had before you opened a shared link.')] : []),
+    ...(kept.length ? [el('div', { class: 'act' }, ...kept.map(x => button(`Bring back my design${day(x.at)}`, () => bringBack(x))),
+      el('p', { class: 'note' }, 'From before you opened a shared link, or from another tab.'))] : []),
     row('Export all settings', exportSettings, `Saves everything you have set to a file: patterns, colours, motion, mix, words, sound and video options.${own ? ' Your own pictures, videos and sounds go in too, as one ZIP file.' : ''}`),
     row('Import all settings', () => $('settingsfile').click(), 'Opens such a file and replaces what you have now.'),
     row('Reset all settings', () => replaceAll(defaults(), 'Everything is reset. Undo brings it back.'), 'Puts everything back to the start.'),
@@ -1754,7 +1805,9 @@ const TABS = { Pattern: patternTab, Colour: colourTab, Shape: shapeTab, Motion: 
 function renderBody() {
   syncs = []; curveDots = [];
   band = clamp(band, 0, look().bands.length - 1);
-  const body = $('body'), panel = document.querySelector('.panel'), at = [body.scrollTop, panel.scrollTop], focus = document.activeElement?.id;
+  const body = $('body'), panel = document.querySelector('.panel'), at = [body.scrollTop, panel.scrollTop], old = document.activeElement, focus = old?.id;
+  // A control without an id is found again by its kind and name.
+  const alike = n => [...body.querySelectorAll('button, select, summary, input[type=checkbox]')].filter(x => x.tagName === n.tagName && nameOfNode(x) === nameOfNode(n)), nth = !focus && body.contains(old) ? alike(old).indexOf(old) : -1;
   if (phone.matches) {
     const all = groupsOf(TABS[tab]()), names = [...all.keys()], strip = $('parts');
     if (!all.has(chosen[tab])) chosen[tab] = names[0];
@@ -1764,7 +1817,9 @@ function renderBody() {
   } else body.replaceChildren(...TABS[tab]());
   [body.scrollTop, panel.scrollTop] = at;
   if (focus) $(focus)?.focus({ preventScroll: true });
+  else if (nth >= 0) alike(old)[nth]?.focus({ preventScroll: true });
 }
+const nameOfNode = n => n.getAttribute('aria-label') || (n.closest('label') || n).textContent;
 function showPart(name) { chosen[tab] = name; $('body').scrollTop = 0; renderBody(); if (!sheet) setSheet(HALF); }
 function renderTabs() {
   $('app').dataset.tab = tab;
@@ -1785,7 +1840,7 @@ function openTab(t) {
 }
 
 /* ---------- phone settings sheet: the share of the screen it takes ---------- */
-const HALF = .38, TALL = .62;
+const HALF = .3, TALL = .62;
 let sheet = HALF;
 function setSheet(v) {
   sheet = v;
@@ -1885,9 +1940,11 @@ function renderTrack() {
       msg = i; jumpTo(startOf(i) + Math.min(.5, m.dur / 2)); openTab('Words'); renderTrack();
     } }, m.text || 'Empty');
     const space = el('div', { class: 'space' });
-    const size = () => { clip.style.width = m.dur * PPS + 'px'; space.style.width = m.gap * PPS + 'px'; };
+    // Each handle reaches into its own part only, so both can be held when there is no pause between them.
+    const size = () => { clip.style.width = m.dur * PPS + 'px'; space.style.width = m.gap * PPS + 'px'; long.style.setProperty('--room', m.dur * PPS / 2 + 'px'); rest.style.setProperty('--room', m.gap * PPS / 2 + 'px'); };
+    const long = pull(m, 'dur', .1, 600, '', 'Drag to change how long it shows', () => size()), rest = pull(m, 'gap', 0, 600, 'rest', 'Drag to change the pause', () => size());
     size();
-    kids.push(clip, pull(m, 'dur', .1, 600, '', 'Drag to change how long it shows', size), space, pull(m, 'gap', 0, 600, 'rest', 'Drag to change the pause', size));
+    kids.push(clip, long, space, rest);
   });
   kids.push(el('button', { type: 'button', class: 'add', onclick: () => {
     w.items.push(newMessage('New message'));
@@ -1916,7 +1973,7 @@ function setPlaying(v) {
   $('play').setAttribute('aria-label', v ? 'Pause' : 'Play');
 }
 $('play').onclick = () => setPlaying(!playing);
-$('undo').onclick = undo;
+$('undo').onclick = undo; $('redo').onclick = redo;
 $('sound').onclick = () => { setSound(!player.on); if (player.on) setPlaying(true); if (tab === 'Sound') renderBody(); };
 /* iPhones allow full screen for videos only, so there the stage covers the page instead. */
 const isFull = () => !!document.fullscreenElement || $('stage').classList.contains('cover');
@@ -1954,10 +2011,24 @@ function renderFrames() {
   $('custom').replaceChildren(...customSize());
 }
 addEventListener('keydown', e => {
-  if (rec || $('dlg').open || e.target.closest?.('input:not([type=range]), textarea, select')) return;
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+  // In a text field these keys belong to the text.
+  if (rec || document.querySelector('dialog[open]') || e.target.closest?.('input:not([type=range], [type=checkbox], [type=color]), textarea')) return;
+  const ctrl = e.ctrlKey || e.metaKey, pressed = e.key.toLowerCase();
+  if (ctrl && (pressed === 'y' || (pressed === 'z' && e.shiftKey))) { e.preventDefault(); redo(); }
+  else if (ctrl && pressed === 'z') { e.preventDefault(); undo(); }
   else if (e.key === 'Escape' && $('stage').classList.contains('cover')) cover(false);
-  else if (e.key === ' ' && !e.target.closest?.('button, [role=button], summary')) { e.preventDefault(); setPlaying(!playing); }
+  else if (e.key === ' ' && !e.target.closest?.('button, [role=button], summary, select, input:not([type=range])')) { e.preventDefault(); setPlaying(!playing); }
+});
+/* Arrow keys, Home and End move through a row of choices, as in other apps. */
+addEventListener('keydown', e => {
+  const one = '[role=radio], [role=tab]', from = e.target.closest?.(one), row = from?.closest('[role=radiogroup], [role=tablist]'), by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+  if (!row || rec || e.ctrlKey || e.metaKey || e.altKey || !(by || e.key === 'Home' || e.key === 'End')) return;
+  const all = [...row.querySelectorAll(one)], home = row.closest('#body, dialog') || document, to = by ? (all.indexOf(from) + by + all.length) % all.length : e.key === 'Home' ? 0 : all.length - 1;
+  e.preventDefault();
+  all[to].click();
+  // The choice may have drawn the row anew.
+  const now = row.isConnected ? row : home.querySelector(`[role=radiogroup][aria-label="${CSS.escape(row.getAttribute('aria-label') || '')}"]`);
+  now?.querySelectorAll(one)[to]?.focus();
 });
 
 /* ---------- touching the pattern ---------- */
@@ -2075,11 +2146,19 @@ $('lockform').onsubmit = async e => {
   }
 };
 
-let toastTimer;
-function toast(text) {
-  if (hush) { hush = false; return; }
+let toastTimer, warning = 0, later = [];
+/* A warning stays long enough to be read. What comes meanwhile waits, except that the next warning may follow after three seconds. */
+function toast(text, warn = false) {
+  if (hush) { hush = false; if (!warn) return; }
+  if (warning && !(warn && performance.now() - warning > 3000)) {
+    later = later.filter(x => x[1] && x[0] !== text);
+    if (text !== $('toast').textContent) later.push([text, warn]);
+    return;
+  }
+  warning = warn && performance.now();
   $('toast').textContent = text; $('toast').classList.add('on');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('on'), 3200);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').classList.remove('on'); warning = 0; if (later.length) toast(...later.shift()); }, clamp(text.length * 65, 3200, 10000));
 }
 
 /* ---------- start ---------- */
@@ -2096,7 +2175,7 @@ function refresh() {
   patternsBox.hidden = isFile();
   for (const [k, t] of Object.entries(thumbs)) t.btn.setAttribute('aria-checked', String(k === patternNow()));
   fetchSounds(); fetchFiles();
-  renderLayers(); renderTabs(); renderBody(); renderTrack(); renderFrames(); showSound(); showBacking(); layout(); showRisk(); showFinish();
+  renderLayers(); renderTabs(); renderBody(); renderTrack(); renderFrames(); showSound(); showBacking(); showFinish(); layout(); showRisk();
 }
 addEventListener('pagehide', commit);
 phone.addEventListener('change', () => { refresh(); fitKeyboard(); });

@@ -48,41 +48,57 @@ async function database(mode, act) {
     });
   } finally { db.close(); }
 }
+/* Files the browser has no room for stay in memory until the page closes, so they can still be exported. */
+const loose = Object.create(null);
+function keepFile(id, file) {
+  loose[id] = file;
+  return database('readwrite', s => s.put(file, id)).then(() => { delete loose[id]; },
+    () => toast('This browser has no room for the file, so it is gone when you close the page. Export all settings to keep it.', true));
+}
+const fileOf = async id => loose[id] || database('readonly', s => s.get(id));
 const decode = data => new OfflineAudioContext(2, 1, RATE).decodeAudioData(data);
 /* Fetches the files the settings name. Resolves when all that can be found are ready. */
 const fetching = Object.create(null);
 function fetchSounds() {
   return Promise.all(ownTracks().map(([, o]) => o.file).filter(id => id && !(id in decoded)).map(id => fetching[id] ??= (async () => {
-    try { const { data, blob } = await database('readonly', s => s.get(id)); decoded[id] = await decode(data || await blob.arrayBuffer()); } catch { decoded[id] = null; }
+    try { const { data, blob } = await fileOf(id); decoded[id] = await decode(data || await blob.arrayBuffer()); } catch { decoded[id] = null; }
     delete fetching[id];
     if (tab === 'Sound') renderBody();
     showSound();
   })()));
 }
-/* track: 'music', 'voice', the settings of one of the other sounds, or 'new'. Returns whether it worked. */
-async function addSound(track, file, name, quiet = false) {
-  if (file.size > 80e6) { toast(`${name} is over 80 MB. Choose a shorter one.`); return false; }
-  if (track === 'new' && S.sound.more.length >= MAX_SOUNDS) { toast(`That is all ${MAX_SOUNDS} sounds. Remove one first.`); return false; }
+/* track: 'music', 'voice', the settings of one of the other sounds, or 'new'. Gives the reason when it did not work. */
+async function addSound(track, file, name) {
+  if (file.size > 80e6) return 'over 80 MB';
+  if (track === 'new' && S.sound.more.length >= MAX_SOUNDS) return `all ${MAX_SOUNDS} sounds are in use`;
+  const nth = S.sound.more.indexOf(track), before = track.file;
   const data = await file.arrayBuffer();
   let buffer;
-  try { buffer = await decode(data.slice(0)); } catch { if (!quiet) toast('This browser cannot read the sound in that file'); return false; }
+  try { buffer = await decode(data.slice(0)); } catch { return 'this browser cannot read the sound in it'; }
   const id = newId();
   decoded[id] = buffer;
-  database('readwrite', s => s.put({ name, data }, id)).catch(() => toast('No room to keep this file: it stays until you close the page'));
+  keepFile(id, { name, data });
   commit();
-  const place = track === 'new' ? newTrack() : S.sound[track] || track;
+  // Undo may have drawn up the settings anew while the file was read.
+  const place = track === 'new' ? newTrack() : S.sound[track] || S.sound.more.find((o, i) => i === nth && o.file === before);
+  if (!place) return 'its place is gone';
   if (track === 'new') S.sound.more.push(place);
   Object.assign(place, { file: id, name: name.slice(0, 200), from: 0 });
   changed(); commit();
   setSound(true); fromTop();
   if (tab === 'Sound') renderBody();
-  return true;
 }
-/* Files that no saved look uses any more are removed when the page opens. */
+/* Files that no saved design uses any more are removed when the page opens, but only if no other tab is open: it may still need them. */
 async function tidySounds() {
-  const used = Object.values(localStorage).join();
-  const ids = await database('readonly', s => s.getAllKeys());
-  await Promise.all(ids.filter(id => !used.includes(id)).map(id => database('readwrite', s => s.delete(id))));
+  const { locks } = navigator, name = 'brainmelter-open';
+  if (!locks) return;
+  await locks.request(name, { ifAvailable: true }, async alone => {
+    if (!alone) return;
+    const used = Object.values(localStorage).join();
+    const ids = await database('readonly', s => s.getAllKeys());
+    await Promise.all(ids.filter(id => !used.includes(id)).map(id => database('readwrite', s => s.delete(id))));
+  }).catch(() => {});
+  locks.request(name, { mode: 'shared' }, () => new Promise(() => {})); // held until this tab closes
 }
 
 /* ---------- what plays ---------- */
@@ -263,7 +279,7 @@ async function renderSound(D) {
 
 /* ---------- preview ----------
    While sound plays it leads: the pattern, the beat and the words read their time from it. */
-const player = { on: false, ctx: null, graph: null, at: 0, zero: 0, key: '', due: 0, out: null };
+const player = { on: false, ctx: null, graph: null, at: 0, zero: 0, key: '', due: 0, out: null, broken: false };
 const soundKey = () => { const b = S.beat, quiet = o => ({ ...o, volume: 0, noiseVolume: 0 }); return JSON.stringify([tracksNow().map(x => [x.key, quiet(x.o)]), quiet(S.sound.tone), wordsTotal(), b.tick, b.bpm, b.every, b.shift]); };
 const soundTime = () => Math.max(0, player.at + player.ctx.currentTime - player.zero - (player.ctx.outputLatency || player.ctx.baseLatency || 0));
 function stopGraph() {
@@ -282,10 +298,11 @@ function startGraph(at) {
 }
 /* Runs once a frame: starts, stops and updates the sound to match the settings. */
 function runSound() {
-  const want = hasSound() && !mic && (rec ? !!(rec.recorder && player.out) : player.on && playing);
+  const want = hasSound() && !mic && (rec ? !!(player.out && rec.recorder?.state === 'recording') : player.on && playing);
   if (!want) return stopGraph();
-  if (player.ctx.state !== 'running') return;
-  if (!player.graph) return startGraph(showTime());
+  // A call or a locked screen can stop the sound. The show goes on without it, and the sound joins in again where the show is.
+  if (player.ctx.state !== 'running') { player.broken = true; return; }
+  if (!player.graph || player.broken) { player.broken = false; return startGraph(showTime()); }
   if (player.key !== soundKey()) {
     // Waits for a slider to rest, so dragging does not stutter.
     const now = performance.now(), key = soundKey();
@@ -297,13 +314,13 @@ function runSound() {
   for (const [k, g] of Object.entries(player.graph.levels)) if (k in levels && g.to !== levels[k]) { g.to = levels[k]; g.gain.setTargetAtTime(levels[k], player.ctx.currentTime, .02); }
 }
 /* Seconds since the start of the show, matching the words. */
-const showTime = () => { const total = wordsTotal(); return total ? Math.round((clock.all - clock.words) / total) * total + clock.words : clock.all; };
+const showTime = () => { const total = wordsTotal(); return total ? Math.max(0, Math.round((clock.all - clock.words) / total)) * total + clock.words : clock.all; };
 function setShowTime(t) {
   const total = wordsTotal();
   stack().forEach(x => { x.clock.all = t; });
   if (total) clock.words = t % total;
 }
-function followSound() { if (player.graph) setShowTime(soundTime()); }
+function followSound() { if (player.graph && player.ctx.state === 'running' && !player.broken) setShowTime(soundTime()); }
 /* Moves the words to a moment, and the sound with them. */
 function jumpTo(t) {
   clock.words = t;
@@ -311,8 +328,17 @@ function jumpTo(t) {
 }
 function fromTop() { setShowTime(0); clock.words = 0; if (player.graph) startGraph(0); }
 /* Browsers allow sound only after a click or tap, so the page always opens silent. */
+function wakeSound() { player.ctx ??= new AudioContext({ sampleRate: RATE }); return player.ctx.resume(); }
+const wakeAgain = () => { if (player.on && !document.hidden && player.ctx.state !== 'running') wakeSound().catch(() => {}); };
+for (const kind of ['pointerup', 'click', 'keydown']) addEventListener(kind, wakeAgain, true);
+document.addEventListener('visibilitychange', wakeAgain);
+let wakeTimer;
 function setSound(on) {
-  if (on) { player.ctx ??= new AudioContext({ sampleRate: RATE }); player.ctx.resume(); }
+  clearTimeout(wakeTimer);
+  if (on) {
+    wakeSound().catch(() => {});
+    wakeTimer = setTimeout(() => { if (player.on && player.ctx.state !== 'running' && !rec) toast('Tap the preview to hear the sound'); }, 1500);
+  }
   if (on && !player.on) fromTop();
   player.on = on;
   showSound();
@@ -326,19 +352,22 @@ function showSound() {
 }
 
 /* ---------- microphone ---------- */
-let mic = null, micTimer;
+let mic = null, micTimer, micComing = false;
 async function recordVoice() {
   if (mic) return mic.stop();
+  if (micComing) return;
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast('Recording needs a secure (https) address and a current browser');
   let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } }); } catch { return toast('The browser did not allow the microphone'); }
+  micComing = true;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } }); } catch { return toast('The browser did not allow the microphone'); } finally { micComing = false; }
   const parts = [], since = performance.now();
   mic = new MediaRecorder(stream);
   mic.ondataavailable = e => parts.push(e.data);
   mic.onstop = async () => {
     const type = mic.mimeType;
     clearInterval(micTimer); stream.getTracks().forEach(t => t.stop()); mic = null;
-    await addSound('voice', new Blob(parts, { type }), 'Your recording');
+    const wrong = await whileReading(addSound('voice', new Blob(parts, { type }), 'Your recording'));
+    if (wrong) toast(`Your recording could not be used: ${wrong}`, true);
     if (tab === 'Sound') renderBody();
   };
   // The words start again, so they can be read aloud in time.
@@ -370,13 +399,18 @@ async function energyOf(id) {
 function bassNow() {
   const id = S.sound.music.file;
   if (!decoded[id]) return null;
-  if (!energies[id]) { fetching['e' + id] ??= energyOf(id).catch(() => {}); return null; }
+  if (!energies[id]) {
+    fetching['e' + id] ??= energyOf(id).catch(() => { energies[id] = { jumps: [0], push: [0], mean: 0 }; }).then(() => { delete fetching['e' + id]; });
+    return null;
+  }
   return energies[id];
 }
 function bassAt(t) {
   const e = bassNow(), at = e && placeIn('music', Math.max(0, t));
   return at === null || !e ? 0 : e.push[Math.min(e.push.length - 1, Math.floor(at * 100))];
 }
+/* Without music on this device the beat keeps to the tempo. */
+const followsBass = b => b.follow === 'music' && !!S.sound.music.file && decoded[S.sound.music.file] !== null;
 const bassMean = () => bassNow()?.mean || 0;
 /* Tries every tempo with every starting point and keeps the one whose beats meet the most jumps in loudness. */
 function findTempo(jumps) {
@@ -440,7 +474,8 @@ document.getElementById('soundfile').onchange = async e => {
   e.target.value = '';
   if (!file) return;
   toast('Reading the file');
-  await addSound(pickingFor, file, file.name);
+  const wrong = await whileReading(addSound(pickingFor, file, file.name));
+  toast(wrong ? `${file.name} was not added: ${wrong}` : 'Sound added', !!wrong);
 };
 const clockText = sec => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
 function soundTab() {
@@ -491,10 +526,10 @@ function soundTab() {
       el('div', { class: 'row wrap' }, button('Tap the tempo', tapTempo), ...(trackBuffer('music') ? [button('Find it in the music', matchTempo)] : []),
         button('Half', () => { b.bpm = Math.max(10, b.bpm / 2); changed(); renderBody(); }), button('Double', () => { b.bpm = Math.min(400, b.bpm * 2); changed(); renderBody(); })),
       ...ctl(BEAT, b, 'shift'),
-      check('Move the picture on the beat', b, 'on', renderBody),
+      check('Move the picture on the beat', b, 'on', renderBody, 'c-beat'),
       ...(b.on ? [
         ...(trackBuffer('music') ? [choose('It follows', b, 'follow', FOLLOW, renderBody)] : []),
-        ...(b.follow === 'music' && trackBuffer('music') ? [] : [choose('How often', b, 'every', EVERY), choose('Movement', b, 'pulse', PULSES), ...ctl(BEAT, b, 'sharp')]),
+        ...(followsBass(b) ? [] : [choose('How often', b, 'every', EVERY), choose('Movement', b, 'pulse', PULSES), ...ctl(BEAT, b, 'sharp')]),
         ...ctl(BEAT, b, 'zoom', 'glow', 'push', 'hue', 'bright', 'split', 'words'),
       ] : []),
       choose('Beat sound', b, 'tick', TICKS, () => { if (b.tick !== 'none') setSound(true); showSound(); renderBody(); }),
