@@ -6,28 +6,14 @@ const lim = (v, a, b) => Math.min(b, Math.max(a, v));
 const VERT = `#version 300 es
 in vec2 a; void main(){ gl_Position = vec4(a, 0., 1.); }`;
 
-const FRAG = `#version 300 es
-precision highp float;
-out vec4 o; // colour; in alpha the opacity for a layer, or how much of band 1 is here for the bottom pattern
-uniform vec2 uRes, uCenter, uLight, uShine;
-uniform mat2 uMap; // screen to pattern: rotation, zoom, stretch, mirror
-uniform int uShape; // 0 round, 1 heart, 2 star
-uniform float uArms, uK, uCurve, uPhase, uSoft, uSoftGrow, uRelief, uVig, uVigStart, uCore, uGrain, uSeed;
+/* The parts of the shaders that patterns and pictures share: the outlines, and the warps that bend the plane. */
+const OUTLINE = `uniform sampler2D uHeart;
 uniform float uFold, uSwirl;
 uniform vec3 uStar;   // points, inner radius, roundness
 uniform vec3 uRipple; // size, count, phase
 uniform vec3 uWobble; // size, count, phase
 uniform vec2 uEyes;   // how many centres (-1: a linked pair), distance
-uniform vec3 uVigC, uCoreC, uGrade;
-uniform sampler2D uHeart;
-uniform vec3 uCA[${MAX_BANDS}], uCB[${MAX_BANDS}];
-uniform float uEA[${MAX_BANDS + 1}], uEB[${MAX_BANDS + 1}], uOA[${MAX_BANDS}], uOB[${MAX_BANDS}]; // band edges and opacities
-uniform bool uIsLayer;
-uniform vec3 uBack; // seen through the bottom pattern
-uniform int uNA, uNB;
-uniform vec3 uWipe; // centre.xy, radius; radius < 0 means no wipe
 const float PI = 3.14159265;
-
 float heartRadius(vec2 p){
   float a = abs(atan(p.x, p.y)) / PI * float(${HEART_N - 1});
   int i = int(a);
@@ -43,7 +29,45 @@ float starRadius(vec2 p){
   return 1.2 * mix(line, mix(uStar.y, 1., .5 + .5 * cos(uStar.x * a)), uStar.z);
 }
 vec2 cmul(vec2 a, vec2 b){ return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
+`;
+const WARPS = `  // Warps. Each one bends the plane before the pattern is drawn on it.
+  if (uFold > 1.5){
+    float s = 2. * PI / uFold, a = abs(mod(atan(p.y, p.x), s) - .5 * s);
+    p = length(p) * vec2(cos(a), sin(a));
+  }
+  if (uWobble.x != 0.) p *= 1. + uWobble.x * .4 * sin(uWobble.y * atan(p.y, p.x) + 2. * PI * uWobble.z);
+  if (uRipple.x != 0.) p *= exp(uRipple.x * .35 * sin(2. * PI * (uRipple.y * .5 * length(p) - uRipple.z)));
+  float share = 1.;
+  if (uEyes.x > 1.5){
+    vec2 z = p; float d = uEyes.y;
+    for (int i = 1; i < int(uEyes.x); i++){ z = cmul(z, p); d *= uEyes.y; }
+    p = z - vec2(d, 0.); share = 1. / uEyes.x;
+  } else if (uEyes.x < 0.){
+    vec2 a = p - vec2(uEyes.y, 0.), b = p + vec2(uEyes.y, 0.);
+    p = cmul(a, vec2(b.x, -b.y)) / max(dot(b, b), 1e-6);
+  }
+  if (uSwirl != 0.){
+    float a = uSwirl * share * log(max(length(p), 1e-4));
+    p = cmul(p, vec2(cos(a), sin(a)));
+  }
+`;
 
+const FRAG = `#version 300 es
+precision highp float;
+out vec4 o; // colour; in alpha the opacity for a layer, or how much of band 1 is here for the bottom pattern
+uniform vec2 uRes, uCenter, uLight, uShine;
+uniform mat2 uMap; // screen to pattern: rotation, zoom, stretch, mirror
+uniform int uShape; // 0 round, 1 heart, 2 star
+uniform float uArms, uK, uCurve, uPhase, uSoft, uSoftGrow, uRelief, uVig, uVigStart, uCore, uGrain, uSeed;
+uniform vec3 uVigC, uCoreC, uGrade;
+uniform vec3 uCA[${MAX_BANDS}], uCB[${MAX_BANDS}];
+uniform float uEA[${MAX_BANDS + 1}], uEB[${MAX_BANDS + 1}], uOA[${MAX_BANDS}], uOB[${MAX_BANDS}]; // band edges and opacities
+uniform bool uIsLayer;
+uniform vec3 uBack; // seen through the bottom pattern
+uniform int uNA, uNB;
+uniform vec3 uWipe; // centre.xy, radius; radius < 0 means no wipe
+
+${OUTLINE}
 // Returns the colour times its opacity in rgb and the position across the band (0..1) in a.
 vec4 paint(float x, float w, vec3 c[${MAX_BANDS}], float e[${MAX_BANDS + 1}], float op[${MAX_BANDS}], int n, out float first, out float solid){
   vec3 col = vec3(0.); float u = .5;
@@ -64,27 +88,7 @@ void main(){
   vec2 p = uMap * (q - uCenter);
   float Q = length(q);
 
-  // Warps. Each one bends the plane before the pattern is drawn on it.
-  if (uFold > 1.5){
-    float s = 2. * PI / uFold, a = abs(mod(atan(p.y, p.x), s) - .5 * s);
-    p = length(p) * vec2(cos(a), sin(a));
-  }
-  if (uWobble.x != 0.) p *= 1. + uWobble.x * .4 * sin(uWobble.y * atan(p.y, p.x) + 2. * PI * uWobble.z);
-  if (uRipple.x != 0.) p *= exp(uRipple.x * .35 * sin(2. * PI * (uRipple.y * .5 * length(p) - uRipple.z)));
-  float share = 1.;
-  if (uEyes.x > 1.5){
-    vec2 z = p; float d = uEyes.y;
-    for (int i = 1; i < int(uEyes.x); i++){ z = cmul(z, p); d *= uEyes.y; }
-    p = z - vec2(d, 0.); share = 1. / uEyes.x;
-  } else if (uEyes.x < 0.){
-    vec2 a = p - vec2(uEyes.y, 0.), b = p + vec2(uEyes.y, 0.);
-    p = cmul(a, vec2(b.x, -b.y)) / max(dot(b, b), 1e-6);
-  }
-  if (uSwirl != 0.){
-    float a = uSwirl * share * log(max(length(p), 1e-4));
-    p = cmul(p, vec2(cos(a), sin(a)));
-  }
-
+${WARPS}
   float R = max(length(p), 1e-4);
   float r = uShape == 1 ? R / heartRadius(p) : uShape == 2 ? R / starRadius(p) : R;
   float l = log(r) * share;
@@ -128,6 +132,116 @@ void main(){
   o = vec4(clamp(col + noise * (1. / 255. + uGrain * .5), 0., 1.), clamp(uIsLayer ? solid : first, 0., 1.));
 }`;
 
+/* ---------- the user's own pictures and videos ----------
+   A file is drawn on the same bent plane as a pattern: once, tiled, as an endless zoom, or along the arms of a spiral. */
+const LAYS = { once: 'Once', tile: 'Tiled', tunnel: 'Endless zoom', spiral: 'Along a spiral' };
+const MASKS = { none: 'The whole picture', circle: 'Circle', heart: 'Heart', star: 'Star' };
+const GLIDES = { right: 'To the right', left: 'To the left', up: 'Up', down: 'Down', rise: 'Up and right', sink: 'Down and right' };
+const GLIDE_WAYS = { right: [1, 0], left: [-1, 0], up: [0, 1], down: [0, -1], rise: [1, 1], sink: [1, -1] };
+const FITS = { whole: 'Show it whole', fill: 'Fill the frame' };
+const PICTURE = `#version 300 es
+precision highp float;
+out vec4 o;
+uniform vec2 uRes, uCenter;
+uniform mat2 uMap;
+uniform sampler2D uPic;
+uniform vec2 uHalf;  // half the picture, where the short side of the frame is 2
+uniform vec4 uCell;  // gap, copies around, size of the next copy, shift of every second row
+uniform vec2 uGlide;
+uniform vec4 uArm;   // arms, rings, bend, phase
+uniform vec4 uKey;   // colour to remove, how much of it
+uniform float uKeySoft;
+uniform vec4 uGrade; // strength, brightness, contrast, hue in radians
+uniform vec4 uTint, uRim; // colour and strength, colour and width
+uniform vec3 uEdge;  // round corners, softness, negative
+uniform int uLay, uMask;
+uniform bool uFlip;
+const vec3 LUM = vec3(.2126, .7152, .0722);
+${OUTLINE}
+vec3 yuv(vec3 c){ float y = dot(c, LUM); return vec3(y, (c.b - y) * .54, (c.r - y) * .64); }
+
+// One copy. q: the place in it, 0 in the middle. gx and gy: how far q moves from one pixel to the next. The colour comes out times its opacity.
+vec4 cell(vec2 q, vec2 gx, vec2 gy){
+  float m = min(uHalf.x, uHalf.y), d;
+  vec2 way = q / max(length(q), 1e-5); // straight out through the nearest edge
+  if (uMask == 0){
+    float r = min(uEdge.x, 1.) * m;
+    vec2 a = abs(q) - uHalf + r;
+    d = length(max(a, 0.)) + min(max(a.x, a.y), 0.) - r;
+    way = sign(q) * (min(a.x, a.y) > 0. ? normalize(a) : a.x > a.y ? vec2(1., 0.) : vec2(0., 1.));
+  } else d = length(q) - m * (uMask == 1 ? 1. : uMask == 2 ? .82 * heartRadius(q) : .83 * starRadius(q));
+  float px = max(length(vec2(dot(way, gx), dot(way, gy))), 1e-6);
+  float solid = 1. - smoothstep(-uEdge.y * m - .5 * px, .5 * px, d);
+  if (solid <= 0.) return vec4(0.);
+  vec2 k = vec2(.5, -.5) / uHalf;
+  vec4 t = textureGrad(uPic, q * k + .5, gx * k, gy * k);
+  float a = t.a;
+  vec3 c = t.rgb / max(a, 1e-4);
+  if (uKey.a > 0.){
+    // Coloured screens are told by their colour, so shadows on them go too. Black, white and grey are told by brightness.
+    vec3 key = yuv(uKey.rgb), v = yuv(c);
+    float hue = smoothstep(.04, .16, length(key.yz)), reach = uKey.a * .75;
+    float far = length((v - key) * vec3(mix(1., .18, hue), vec2(mix(1., 1.6, hue))));
+    float keep = smoothstep(reach, reach + max(uKeySoft * .5, .004), far);
+    // Takes the glow of the screen off what stays.
+    vec2 glow = key.yz / max(length(key.yz), 1e-4);
+    float spill = max(dot(v.yz, glow), 0.) * hue * (1. - smoothstep(reach * 1.9, reach * 2.5 + .1, far));
+    c.b -= spill * glow.x / .54; c.r -= spill * glow.y / .64; c.g += spill * (glow.x / .54 * LUM.b + glow.y / .64 * LUM.r) / LUM.g;
+    a *= keep;
+  }
+  if (uGrade.w != 0.){
+    float s = sin(uGrade.w), e = cos(uGrade.w);
+    vec3 axis = vec3(.57735);
+    c = c * e + cross(axis, c) * s + axis * dot(axis, c) * (1. - e);
+  }
+  c = mix(vec3(dot(c, LUM)), c, uGrade.x) * uGrade.y;
+  c = clamp((c - .5) * uGrade.z + .5, 0., 1.);
+  c = mix(c, 1. - c, uEdge.z);
+  if (uTint.a > 0.){
+    float y = dot(c, LUM);
+    c = mix(c, y < .5 ? uTint.rgb * y * 2. : mix(uTint.rgb, vec3(1.), y * 2. - 1.), uTint.a);
+  }
+  if (uRim.a > 0.){
+    float k = smoothstep(-uRim.a * m - .5 * px, -uRim.a * m + .5 * px, d);
+    c = mix(c, uRim.rgb, k); a = mix(a, 1., k);
+  }
+  return vec4(clamp(c, 0., 1.), 1.) * clamp(a, 0., 1.) * solid;
+}
+
+void main(){
+  vec2 p = uMap * ((2. * gl_FragCoord.xy - uRes) / min(uRes.x, uRes.y) - uCenter);
+${WARPS}
+  vec2 gx = dFdx(p), gy = dFdy(p);
+  vec4 c;
+  if (uLay == 0) c = cell(p, gx, gy);
+  else if (uLay == 1){
+    vec2 size = 2. * uHalf * (1. + uCell.x), t = p / size - uGlide * uArm.w;
+    t.x += uCell.w * .5 * mod(floor(t.y + .5), 2.);
+    vec2 id = floor(t + .5), f = t - id;
+    if (uFlip) f *= 1. - 2. * mod(id, 2.);
+    c = cell(f * size, gx, gy);
+  } else if (uLay == 2){
+    // Copies inside copies. The smallest one that holds this point lies on top; larger ones show through its clear parts.
+    float grow = -log(uCell.z), edge = log(max(max(abs(p.x) / uHalf.x, abs(p.y) / uHalf.y), 1e-5)) / grow;
+    float n = ceil(edge - uArm.w);
+    c = vec4(0.);
+    for (int i = 0; i < 6; i++){
+      float z = exp(-(n + float(i) + uArm.w) * grow);
+      c += cell(p * z, gx * z, gy * z) * (1. - c.a);
+      if (c.a > .99) break;
+    }
+  } else {
+    float R = max(length(p), 1e-4), l = log(R) * share, turn = 1. / (2. * PI);
+    float rad = uArm.y * (abs(uArm.z) < .004 ? l : (exp(uArm.z * l) - 1.) / uArm.z);
+    // The angle has a seam, so its gradient comes from p, which has none.
+    vec2 round_ = turn * vec2(p.x * gx.y - p.y * gx.x, p.x * gy.y - p.y * gy.x) / (R * R), out_ = vec2(dFdx(rad), dFdy(rad)) + uArm.x * round_;
+    float at = turn * atan(p.y, p.x);
+    vec2 size = 2. * uHalf * (1. + uCell.x), f = vec2(-at * uCell.y, rad + uArm.x * at - uArm.w);
+    c = cell((fract(f) - .5) * size, vec2(-uCell.y * round_.x, out_.x) * size, vec2(-uCell.y * round_.y, out_.y) * size);
+  }
+  o = vec4(c.rgb / max(c.a, 1e-4), c.a);
+}`;
+
 /* ---------- mixing ----------
    Lays one painted layer over what is below it. The bottom pattern's first band stays in alpha. */
 const BLENDS = {
@@ -142,7 +256,7 @@ const COMP = `#version 300 es
 precision highp float;
 out vec4 o;
 uniform vec2 uRes;
-uniform sampler2D uBelow, uLayer;
+uniform sampler2D uBelow, uLayer, uMask; // uMask: where the first band of the main pattern is
 uniform int uMode, uArea;
 uniform float uAmount, uGlass;
 uniform vec4 uPlace; // reach, softness, slices, angle
@@ -154,13 +268,14 @@ void main(){
   float d = length(q), px = 2. / m;
   vec4 below = texture(uBelow, uv);
   vec3 a = below.rgb;
+  float band = texture(uMask, uv).a;
   vec2 at = uv;
   if (uGlass != 0.){
     // Averaging nearby points rounds the band edges, so the bend is smooth like a lens.
-    float thick = below.a;
+    float thick = band;
     for (float i = 0.; i < 16.; i++){
       float t = i * 2.39996, reach = .05 * sqrt((i + .5) / 16.);
-      thick += texture(uBelow, uv + vec2(cos(t), sin(t)) * reach * m / uRes).a;
+      thick += texture(uMask, uv + vec2(cos(t), sin(t)) * reach * m / uRes).a;
     }
     at += q / max(d, .15) * (thick / 17. - .5) * uGlass * .16 * m / uRes;
   }
@@ -176,7 +291,7 @@ void main(){
     float e = clamp(max(uPlace.y * .5, px * uPlace.z / (3.14159 * max(d, 1e-3))), 0., .5);
     k = smoothstep(.5 - e, .5 + e, t);
   }
-  else if (uArea == 5) k = below.a;
+  else if (uArea == 5) k = band;
   else if (uArea > 5){
     k = smoothstep(uPlace.x * .5 - s * .5, uPlace.x * .5 + s * .5, dot(a, LUM));
     if (uArea == 6) k = 1. - k;
@@ -236,6 +351,53 @@ void main(){
   col /= n;
   if (uBloom > 0.) col = 1. - (1. - col) * (1. - min(texture(uGlow, uv).rgb * uBloom, 1.));
   o = vec4(clamp(col + (seed - .5) / 255., 0., 1.), 1.);
+}`;
+
+/* ---------- afterimage ----------
+   Each frame leaves a picture behind that fades, and on the way may grow, turn and change colour. */
+const TRAILS = { echo: 'Soft echo', light: 'Trails of light', dark: 'Trails of shadow' };
+const TRAIL = `#version 300 es
+precision highp float;
+out vec4 o;
+uniform vec2 uRes;
+uniform sampler2D uNew, uOld;
+uniform mat2 uBack;  // where a point of the old picture was one frame ago
+uniform float uKeep, uHue;
+uniform int uHow;
+void main(){
+  vec4 now = texture(uNew, gl_FragCoord.xy / uRes);
+  vec3 old = texture(uOld, uBack * (gl_FragCoord.xy - .5 * uRes) / uRes + .5).rgb;
+  if (uHue != 0.){
+    float s = sin(uHue), c = cos(uHue);
+    vec3 k = vec3(.57735);
+    old = clamp(old * c + cross(k, old) * s + k * dot(k, old) * (1. - c), 0., 1.);
+  }
+  vec3 col = uHow == 0 ? mix(now.rgb, old, uKeep) : uHow == 1 ? max(now.rgb, old * uKeep) : min(now.rgb, 1. - (1. - old) * uKeep);
+  o = vec4(col, now.a);
+}`;
+const SHOW = `#version 300 es
+precision highp float;
+out vec4 o;
+uniform vec2 uRes;
+uniform sampler2D uNew, uOld;
+uniform float uAmount;
+void main(){
+  vec2 uv = gl_FragCoord.xy / uRes;
+  float grain = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - .5) / 255.;
+  o = vec4(clamp(mix(texture(uNew, uv).rgb, texture(uOld, uv).rgb, uAmount) + grain, 0., 1.), texture(uNew, uv).a);
+}`;
+/* The same picture on black and on white shows how see-through each point is. */
+const CLEAR = `#version 300 es
+precision highp float;
+out vec4 o;
+uniform vec2 uRes;
+uniform sampler2D uDark, uBright;
+void main(){
+  vec2 uv = gl_FragCoord.xy / uRes;
+  vec3 a = texture(uDark, uv).rgb, gap = texture(uBright, uv).rgb - a;
+  float solid = clamp(1. - (gap.r + gap.g + gap.b) / 3., 0., 1.);
+  solid = solid < .012 ? 0. : solid > .988 ? 1. : solid;
+  o = vec4(min(a, vec3(solid)), solid);
 }`;
 
 /* Heart outline as radius per angle from "up", measured midway between cleft and tip. */
@@ -328,9 +490,11 @@ function resolveLook(l, t, loop) {
 
 const SHAPES = { spiral: 0, heart: 1, wide: 0, star: 2 };
 class PatternRenderer {
-  constructor() {
+  /* clear: keeps see-through parts see-through instead of filling them with the background. */
+  constructor(clear = false) {
     this.canvas = document.createElement('canvas');
-    const gl = this.gl = this.canvas.getContext('webgl2', { alpha: false, antialias: false });
+    this.clear = clear;
+    const gl = this.gl = this.canvas.getContext('webgl2', { alpha: clear, antialias: false });
     if (!gl) throw new Error('WebGL 2 is not available');
     this.init();
     this.canvas.addEventListener('webglcontextlost', e => e.preventDefault());
@@ -338,7 +502,9 @@ class PatternRenderer {
   }
   init() {
     const gl = this.gl;
-    this.programs = {}; this.textures = {}; this.heartKey = '';
+    this.programs = {}; this.textures = {}; this.trails = {}; this.pics = {}; this.heartKey = '';
+    // Finer numbers let a fading picture vanish completely. With 8 bits a faint ghost would stay.
+    this.fine = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
@@ -380,7 +546,8 @@ class PatternRenderer {
         t.w = w; t.h = h;
         gl.activeTexture(gl.TEXTURE3);
         gl.bindTexture(gl.TEXTURE_2D, t.tex);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        if (this.fine && name.startsWith('trail')) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+        else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
         for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR);
         for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.MIRRORED_REPEAT);
         gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
@@ -426,26 +593,18 @@ class PatternRenderer {
   }
   /* A layer is { pattern, l, clock, wipe, mix }. l: resolved look.
      clock: { phase, breath (-1..1), drift, turn (turns), zoom (factor), ripple, wobble, all (s) }. wipe: { from: bands, x, y, r } or null */
-  paint(target, w, h, { pattern, l, clock, wipe, mix }, back = '#000000') {
-    const gl = this.gl, min = Math.min(w, h), rad = Math.PI / 180;
+  paint(target, w, h, { pattern, l, clock, wipe, mix, pic }, back = '#000000') {
+    const gl = this.gl, rad = Math.PI / 180;
+    if (pic) return this.paintFile(target, w, h, l, clock, pic);
     this.use('pattern', FRAG);
     this.target(target, w, h);
     const f = (name, v) => gl.uniform1f(this.u(name), v);
     gl.uniform1i(this.u('uShape'), SHAPES[pattern]);
     gl.uniform1i(this.u('uIsLayer'), mix ? 1 : 0);
     gl.uniform3fv(this.u('uBack'), hexToRgb(back));
-    this.heart(l);
-    const a = l.angle * rad + clock.turn * 2 * Math.PI, c = Math.cos(a), s = Math.sin(a);
-    const z = Math.max(.001, l.zoom * clock.zoom * (1 + l.breathZoom * clock.breath)), sx = (l.mirror ? -1 : 1) / l.stretch;
-    gl.uniformMatrix2fv(this.u('uMap'), false, [c * sx / z, s / z, -s * sx / z, c / z]);
-    gl.uniform2f(this.u('uCenter'), l.x * 2 * w / min, l.y * 2 * h / min);
+    this.plane(w, h, l, clock);
     gl.uniform2f(this.u('uLight'), Math.sin(l.light * rad), Math.cos(l.light * rad));
     gl.uniform2f(this.u('uShine'), l.shine, l.shineSize);
-    f('uFold', l.fold); f('uSwirl', l.swirl);
-    gl.uniform3f(this.u('uStar'), l.points, Math.cos(Math.PI / l.points) * (1 - l.tip), l.petal);
-    gl.uniform3f(this.u('uRipple'), l.ripple, l.rippleCount, clock.ripple % 1);
-    gl.uniform3f(this.u('uWobble'), l.wobble, l.wobbleCount, clock.wobble % 1);
-    gl.uniform2f(this.u('uEyes'), l.eyes === 'pair' ? -1 : +l.eyes, l.eyeGap);
     f('uArms', l.arms);
     f('uK', l.density * (1 + l.depth * clock.breath));
     f('uCurve', l.curve);
@@ -464,19 +623,130 @@ class PatternRenderer {
     gl.uniform3f(this.u('uWipe'), wipe ? wipe.x : 0, wipe ? wipe.y : 0, wipe ? wipe.r : -1);
     this.fill();
   }
-  /* layers: bottom first. fx: resolved { back, split, zoomBlur, bloom, bloomSize }. */
-  draw(w, h, layers, fx = {}) {
-    const gl = this.gl, over = layers.slice(1).filter(x => x.mix.amount > 0), plain = !(fx.split > 0 || fx.zoomBlur > 0 || fx.bloom > 0);
+  /* Where the plane lies and how it bends: the same for patterns and pictures. */
+  plane(w, h, l, clock) {
+    const gl = this.gl, min = Math.min(w, h), a = l.angle * Math.PI / 180 + clock.turn * 2 * Math.PI, c = Math.cos(a), s = Math.sin(a);
+    const z = Math.max(.001, l.zoom * clock.zoom * (1 + l.breathZoom * clock.breath)), sx = (l.mirror ? -1 : 1) / l.stretch;
+    this.heart(l);
+    gl.uniform1i(this.u('uHeart'), 0);
+    gl.uniformMatrix2fv(this.u('uMap'), false, [c * sx / z, s / z, -s * sx / z, c / z]);
+    gl.uniform2f(this.u('uCenter'), l.x * 2 * w / min, l.y * 2 * h / min);
+    gl.uniform1f(this.u('uFold'), l.fold); gl.uniform1f(this.u('uSwirl'), l.swirl);
+    gl.uniform3f(this.u('uStar'), l.points, Math.cos(Math.PI / l.points) * (1 - l.tip), l.petal);
+    gl.uniform3f(this.u('uRipple'), l.ripple, l.rippleCount, clock.ripple % 1);
+    gl.uniform3f(this.u('uWobble'), l.wobble, l.wobbleCount, clock.wobble % 1);
+    gl.uniform2f(this.u('uEyes'), l.eyes === 'pair' ? -1 : +l.eyes, l.eyeGap);
+  }
+  /* pic: { key, el, w, h, stamp }. The picture goes to the graphics card again only when its stamp changes. */
+  picture({ key, el, stamp }) {
+    const gl = this.gl;
+    let t = this.pics[key];
+    gl.activeTexture(gl.TEXTURE1);
+    if (!t) {
+      t = this.pics[key] = { tex: gl.createTexture(), stamp: null };
+      gl.bindTexture(gl.TEXTURE_2D, t.tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
+      const sharp = gl.getExtension('EXT_texture_filter_anisotropic'); // keeps bent pictures from blurring
+      if (sharp) gl.texParameterf(gl.TEXTURE_2D, sharp.TEXTURE_MAX_ANISOTROPY_EXT, 8);
+    } else gl.bindTexture(gl.TEXTURE_2D, t.tex);
+    t.used = this.turn;
+    if (t.stamp === stamp) return;
+    // Colours are stored times their opacity, so clear edges blend without a dark rim.
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, el);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    t.stamp = stamp;
+  }
+  paintFile(target, w, h, l, clock, pic) {
+    const gl = this.gl, min = Math.min(w, h), fw = w / min, fh = h / min, shape = pic.w / pic.h, tall = l.fit === 'fill' ? Math.max(fh, fw / shape) : Math.min(fh, fw / shape);
+    const four = (name, colour, v) => gl.uniform4f(this.u(name), ...hexToRgb(colour), v);
+    this.use('picture', PICTURE);
+    this.target(target, w, h);
+    this.plane(w, h, l, clock);
+    this.picture(pic);
+    gl.uniform1i(this.u('uPic'), 1);
+    gl.uniform2f(this.u('uHalf'), tall * shape, tall);
+    gl.uniform1i(this.u('uLay'), Object.keys(LAYS).indexOf(l.lay));
+    gl.uniform1i(this.u('uMask'), Object.keys(MASKS).indexOf(l.mask));
+    gl.uniform4f(this.u('uCell'), l.tileGap, Math.max(1, Math.round(l.around)), lim(l.nest, .02, .99), l.brick ? 1 : 0);
+    gl.uniform2f(this.u('uGlide'), ...GLIDE_WAYS[l.glide]);
+    gl.uniform1i(this.u('uFlip'), l.flip ? 1 : 0);
+    // Two rows make one full step where every second one differs.
+    gl.uniform4f(this.u('uArm'), l.arms, l.density * (1 + l.depth * clock.breath), l.curve, clock.phase % (l.lay === 'tile' ? 2 : 1));
+    four('uKey', l.keyColor, l.keyOut ? Math.max(.001, l.keyReach) : 0);
+    gl.uniform1f(this.u('uKeySoft'), l.keySoft);
+    gl.uniform4f(this.u('uGrade'), l.sat, l.bright, l.contrast, (l.hue / 360 + clock.drift) % 1 * 2 * Math.PI);
+    four('uTint', l.tintColor, l.tint); four('uRim', l.rimColor, l.rim);
+    gl.uniform3f(this.u('uEdge'), l.corner, l.soft, l.negative);
+    this.fill();
+  }
+  /* layers: bottom first. fx: resolved { back, split, zoomBlur, bloom, bloomSize, trail... }. dt: seconds since the last frame, for the afterimage. */
+  draw(w, h, layers, fx = {}, dt = 1 / 60) {
     this.size(w, h);
-    if (!over.length && plain) { this.paint(null, w, h, layers[0], fx.back); return this.canvas; }
+    this.turn = (this.turn || 0) + 1;
+    for (const [k, t] of Object.entries(this.pics)) if (this.turn - t.used > 600) { this.gl.deleteTexture(t.tex); delete this.pics[k]; }
+    if (!this.clear) { this.scene(null, w, h, layers, fx, fx.back, dt); return this.canvas; }
+    this.scene('dark', w, h, layers, fx, '#000000', dt);
+    this.scene('bright', w, h, layers, fx, '#ffffff', dt);
+    this.use('clear', CLEAR);
+    this.target(null, w, h);
+    this.read('uDark', 'dark', 1); this.read('uBright', 'bright', 2);
+    this.fill();
+    return this.canvas;
+  }
+  flat(target, w, h, back) {
+    this.target(target, w, h);
+    this.gl.clearColor(...hexToRgb(back), target ? 0 : 1);
+    this.gl.clear(this.gl.COLOR_BUFFER_BIT);
+  }
+  /* Forgets the afterimage, so the next frame starts without one. */
+  forget() { this.trails = {}; }
+  /* Lays the fading old pictures over `now` and draws the result into `out`. */
+  trail(out, now, w, h, fx, back, dt) {
+    const gl = this.gl, old = 'trail' + back, fresh = 'trailnew' + back, was = this.trails[back];
+    const kept = was && was.w === w && was.h === h && this.textures[old];
+    const a = fx.trailTurn * Math.PI / 180 * dt, z = Math.exp(-fx.trailZoom * dt), c = Math.cos(a) * z, s = Math.sin(a) * z;
+    this.use('trail', TRAIL);
+    this.target(fresh, w, h);
+    this.read('uNew', now, 1); this.read('uOld', kept ? old : now, 2);
+    // The turn happens in pixels, so it stays round in a frame that is not square.
+    gl.uniformMatrix2fv(this.u('uBack'), false, [c, s, -s, c]);
+    gl.uniform1f(this.u('uKeep'), kept ? Math.exp(-dt / Math.max(.02, fx.trailTime)) : 0);
+    gl.uniform1f(this.u('uHue'), fx.trailHue * Math.PI / 180 * dt);
+    gl.uniform1i(this.u('uHow'), Object.keys(TRAILS).indexOf(fx.trailMode));
+    this.fill();
+    [this.textures[old], this.textures[fresh]] = [this.textures[fresh], this.textures[old]];
+    if (!this.textures[fresh]) delete this.textures[fresh];
+    this.trails[back] = { w, h };
+    this.use('show', SHOW);
+    this.target(out, w, h);
+    this.read('uNew', now, 1); this.read('uOld', old, 2);
+    gl.uniform1f(this.u('uAmount'), lim(fx.trail, 0, 1));
+    this.fill();
+  }
+  /* Draws the whole picture into a named texture, or onto the canvas when `out` is null. */
+  scene(out, w, h, layers, fx, back, dt) {
+    // A bottom layer without mix settings fills the frame. Otherwise the plain background is the bottom.
+    const gl = this.gl, whole = layers[0] && !layers[0].mix, over = layers.slice(whole ? 1 : 0).filter(x => x.mix.amount > 0), post = fx.split > 0 || fx.zoomBlur > 0 || fx.bloom > 0;
+    const trail = fx.trail > 0, plain = !post && !trail;
+    if (!trail) this.trails = {};
+    const bottom = to => (whole ? this.paint(to, w, h, layers[0], back) : this.flat(to, w, h, back));
+    if (!over.length && plain) return bottom(out);
     let below = 'a', next = 'b';
-    this.paint(below, w, h, layers[0], fx.back);
+    bottom(below);
+    // With something behind the main pattern, its first band is painted apart for the layers that look for it.
+    const main = !whole && over.some(x => x.mix.area === 'bands' || x.mix.glass) && layers.find(x => x.main);
+    if (main) this.paint('mask', w, h, { ...main, mix: null }, back);
     over.forEach((x, i) => {
       const m = x.mix;
       this.paint('layer', w, h, x);
       this.use('mix', COMP);
-      this.target(plain && i === over.length - 1 ? null : next, w, h);
+      this.target(plain && i === over.length - 1 ? out : next, w, h);
       this.read('uBelow', below, 1); this.read('uLayer', 'layer', 2);
+      if (main) this.read('uMask', 'mask', 3); else gl.uniform1i(this.u('uMask'), 1);
       gl.uniform1i(this.u('uMode'), Object.keys(BLENDS).indexOf(m.mode));
       gl.uniform1i(this.u('uArea'), Object.keys(AREAS).indexOf(m.area));
       gl.uniform1f(this.u('uAmount'), m.amount);
@@ -485,7 +755,8 @@ class PatternRenderer {
       this.fill();
       [below, next] = [next, below];
     });
-    if (!plain) {
+    if (trail) { this.trail(post ? next : out, below, w, h, fx, back, dt); below = next; }
+    if (post) {
       if (fx.bloom > 0) {
         const bw = Math.max(1, Math.round(w / 4)), bh = Math.max(1, Math.round(h / 4)), reach = fx.bloomSize * .012 * Math.min(w, h);
         this.use('blur', BLUR);
@@ -498,7 +769,7 @@ class PatternRenderer {
         }
       }
       this.use('post', POST);
-      this.target(null, w, h);
+      this.target(out, w, h);
       this.read('uScene', below, 1);
       if (fx.bloom > 0) this.read('uGlow', 'glow2', 2); else gl.uniform1i(this.u('uGlow'), 1);
       gl.uniform1f(this.u('uSplit'), Math.max(0, fx.split));
@@ -506,8 +777,23 @@ class PatternRenderer {
       gl.uniform1f(this.u('uBloom'), Math.max(0, fx.bloom));
       this.fill();
     }
-    return this.canvas;
   }
+}
+
+/* ---------- beat ----------
+   How strong the push of the beat is, 0..1, at x (0..1) between one push and the next. */
+const PULSES = { kick: 'Hit and fade', swell: 'Swell', heart: 'Heartbeat', gate: 'On and off' };
+function pulseAt(kind, sharp, x) {
+  x -= Math.floor(x);
+  const hit = y => (y < 0 ? 0 : Math.min(1, y / .03) * Math.exp(-Math.max(0, y - .03) * (2 + sharp * 14)));
+  if (kind === 'swell') return ((1 + Math.cos(2 * Math.PI * x)) / 2) ** (1 + sharp * 5);
+  if (kind === 'heart') return Math.min(1, hit(x) + .65 * hit(x - .3));
+  if (kind === 'gate') return EASES.smooth(lim(x / .03, 0, 1)) * (1 - EASES.smooth(lim((x - .5 * (1 - sharp * .8)) / .03, 0, 1)));
+  return hit(x);
+}
+const pulseMeans = {};
+function pulseMean(kind, sharp) {
+  return pulseMeans[kind + sharp] ??= Array.from({ length: 400 }, (_, i) => pulseAt(kind, sharp, (i + .5) / 400)).reduce((a, b) => a + b, 0) / 400;
 }
 
 /* ---------- breath ----------

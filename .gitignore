@@ -1,4 +1,4 @@
-# Readable export code: only the encrypted export.locked.js is published
+# Readable export code and its key: only the encrypted export.code.js and export.locked.js are published
 private/
 # Reference recordings and local settings
 *.mp4

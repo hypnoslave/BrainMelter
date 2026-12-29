@@ -125,16 +125,42 @@ const FX = {
   bloomSize: ['Glow size', .05, 1.5, .01, { ...PCT, hard: [.01, 4] }],
   split: ['Colour split', 0, 1, .01, { ...PCT, hard: [0, 8] }],
   zoomBlur: ['Zoom blur', 0, 1, .01, { ...PCT, hard: [0, 2.4] }],
+  trail: ['Afterimage', 0, 1, .01, { ...PCT, hard: [0, 1] }],
+  trailTime: ['Fades within', .05, 4, .05, { ...SEC, hard: [.02, 30] }],
+  trailZoom: ['Grows on the way', -1, 1, .02, { hard: [-10, 10] }],
+  trailTurn: ['Turns on the way', -180, 180, 1, { unit: '°/s', hard: [-3600, 3600] }],
+  trailHue: ['Changes colour on the way', -360, 360, 5, { unit: '°/s', hard: [-3600, 3600] }],
+  cutSize: ['Cut-out size', .1, 2, .01, { ...PCT, hard: [.01, 10] }],
+  cutTurn: ['Turn the cut-out', -180, 180, 1, { ...DEG, hard: [-36000, 36000] }],
+};
+const BEAT = {
+  bpm: ['Tempo', 40, 200, 1, { unit: '/min', hard: [10, 400], anim: false }],
+  shift: ['First beat at', 0, 2, .01, { ...SEC, hard: [0, 60], anim: false }],
+  sharp: ['Sharpness', 0, 1, .01, { ...PCT, anim: false }],
+  zoom: ['Size', 0, .6, .01, { ...PCT, hard: [-.9, 4], anim: false }],
+  glow: ['Glow', 0, 1, .01, { ...PCT, hard: [0, 4], anim: false }],
+  push: ['Spin in steps', 0, 1, .01, { ...PCT, hard: [-3, 5], anim: false }],
+  hue: ['Colour shift', -180, 180, 1, { ...DEG, hard: [-3600, 3600], anim: false }],
+  bright: ['Brightness', -.5, .5, .01, { ...PCT, hard: [-1, 4], anim: false }],
+  split: ['Colour split', 0, 1, .01, { ...PCT, hard: [0, 8], anim: false }],
+  words: ['Size of the words', 0, .5, .01, { ...PCT, hard: [-.9, 4], anim: false }],
+  tickVolume: ['Volume of the beat sound', 0, 1, .01, { ...PCT, hard: [0, 3], anim: false }],
 };
 const COLOURS = {
   coreColor: 'Dot colour', vigColor: 'Corner colour', color: 'Word colour', outlineColor: 'Outline colour', glowColor: 'Shadow or glow colour',
-  back: 'Background colour', boxFill: 'Box colour', boxBorderColor: 'Border colour', boxColor: 'Answer colour', c: 'Band colour',
+  tintColor: 'Which colour', rimColor: 'Border colour', keyColor: 'Colour to remove',
+  back: 'Background colour', key: 'Screen colour', boxFill: 'Box colour', boxBorderColor: 'Border colour', boxColor: 'Answer colour', c: 'Band colour',
 };
 const BAND = { w: ['Band width'], a: ['Band opacity'] };
-const nameOf = key => COLOURS[key] || (LOOK[key] || STYLE[key] || MIX[key] || FX[key] || BAND[key])[0];
+const nameOf = key => COLOURS[key] || (LOOK[key] || STYLE[key] || MIX[key] || FX[key] || BAND[key] || FILE[key])[0];
 const MOVES = { snap: 'Snap', fade: 'Fade', zoom: 'Zoom', up: 'Rise', down: 'Drop', left: 'Slide left', right: 'Slide right', spin: 'Spin' };
 const CAPS = { none: 'As typed', upper: 'ALL CAPITALS', lower: 'all lowercase' };
 const ALIGN = { left: 'Left', center: 'Centre', right: 'Right' };
+const BACKING = { colour: 'One colour', clear: 'See-through', green: 'Green screen' };
+const CUTS = { none: 'Whole frame', circle: 'Circle', heart: 'Heart', star: 'Star' };
+const EVERY = { .5: 'Twice a beat', 1: 'Every beat', 2: 'Every second beat', 4: 'Every fourth beat', 8: 'Every eighth beat' };
+const FOLLOW = { tempo: 'The tempo', music: 'The bass of the music' };
+const FORMATS = { mp4: 'MP4 video', gif: 'GIF', webm: 'WebM video' };
 const REVEAL = { all: 'All at once', letters: 'Letter by letter', words: 'Word by word', single: 'One word at a time' };
 
 /* ---------- state ---------- */
@@ -143,7 +169,8 @@ const TRAVEL = { one: 'One way', both: 'Go and return', forever: 'Forever' };
 const PATTERNS = { spiral: 'Spiral', heart: 'Hearts', wide: 'Whirl', star: 'Star' };
 const EYES = { 1: 'One', 2: 'Two', 3: 'Three', 4: 'Four', 5: 'Five', 6: 'Six', pair: 'Two, one flows into the other' };
 const MAX_LAYERS = 8;
-const layerDefaults = () => ({ off: false, mode: 'blend', amount: 1, area: 'all', reach: .6, edge: .1, slices: 6, areaTurn: 0, glass: 0 });
+/* under: it lies behind the main pattern. The main pattern has these settings too, in S.over, for what lies behind it. */
+const layerDefaults = () => ({ off: false, under: false, mode: 'blend', amount: 1, area: 'all', reach: .6, edge: .1, slices: 6, areaTurn: 0, glass: 0 });
 const FRAMES = { '9:16': 9 / 16, '4:5': 4 / 5, '1:1': 1, '16:9': 16 / 9, Custom: 0 };
 const bandsOf = colours => colours.map(c => ({ c, w: 1, a: 1 }));
 /* Every second band clear, so what lies below shows through the gaps. */
@@ -177,26 +204,32 @@ const FINISH = { flat: { relief: 0, vignette: 0 }, soft: { relief: .25, shine: .
 const GOLDS = ['#f7c437', '#5b3204', '#ffe596', '#a86a0c', '#fbd45c', '#3a1d02', '#d9971c', '#fff3c9'];
 const newMessage = (text, dur = 1.5, gap = 1, type = false) => ({ text, dur, gap, type, answer: '' });
 
+const plainLook = () => ({
+  zoom: 1, x: 0, y: 0, angle: 0, stretch: 1, mirror: false,
+  hWidth: 1.13, hLobe: 1.11, hCleft: .97, hBelly: .5, hTip: .96,
+  soft: .05, softGrow: 0, relief: 0, light: 326, shine: .55, shineSize: 7,
+  core: 0, coreColor: '#000000', vignette: 0, vigStart: .35, vigColor: '#000000', grain: 0,
+  hue: 0, sat: 1, bright: 1, contrast: 1, drift: 0, turn: 0, breathZoom: 0,
+  points: 5, tip: .4, petal: 0, eyes: '1', eyeGap: .6, swirl: 0, fold: 0, ripple: 0, rippleCount: 4, rippleSpeed: .3, wobble: 0, wobbleCount: 5, wobbleSpeed: .2,
+  travel: 'one', far: 2, farTurn: 0, farZoom: 1, trip: { in: 5, hold: 0, out: 5, rest: 0, ease: 'smooth' },
+});
+
 function defaults() {
-  const base = {
-    zoom: 1, x: 0, y: 0, angle: 0, stretch: 1, mirror: false,
-    hWidth: 1.13, hLobe: 1.11, hCleft: .97, hBelly: .5, hTip: .96,
-    soft: .05, softGrow: 0, relief: 0, light: 326, shine: .55, shineSize: 7,
-    core: 0, coreColor: '#000000', vignette: 0, vigStart: .35, vigColor: '#000000', grain: 0,
-    hue: 0, sat: 1, bright: 1, contrast: 1, drift: 0, turn: 0, breathZoom: 0,
-    points: 5, tip: .4, petal: 0, eyes: '1', eyeGap: .6, swirl: 0, fold: 0, ripple: 0, rippleCount: 4, rippleSpeed: .3, wobble: 0, wobbleCount: 5, wobbleSpeed: .2,
-    travel: 'one', far: 2, farTurn: 0, farZoom: 1, trip: { in: 5, hold: 0, out: 5, rest: 0, ease: 'smooth' },
-  };
   return {
     v: 2, pattern: 'spiral', frame: '9:16', custom: { w: 1080, h: 1350 },
-    ex: { runs: 1, seconds: 12, loop: true, short: 1080, fps: 60, mbps: 12 },
+    ex: { format: 'mp4', runs: 1, seconds: 12, loop: true, short: 1080, fps: 60, mbps: 12, sound: true, kbps: 192, gifShort: 480, gifFps: 25, dither: .5 },
     looks: {
-      spiral: { ...structuredClone(base), bands: bandsOf(PALETTES.Midas), arms: 2, density: 2.4, curve: .6, flow: .35, depth: .4, breath: { in: 2.1, hold: 0, out: 2.1, rest: 0, ease: 'smooth' } },
-      heart: { ...structuredClone(base), bands: bandsOf(PALETTES.Midas), arms: 0, density: 1.3, curve: .1, flow: .3, depth: .2, breath: { in: 2.1, hold: 0, out: 2.1, rest: 0, ease: 'smooth' } },
-      wide: { ...structuredClone(base), bands: bandsOf(PALETTES.Midas), arms: 2, density: .75, curve: 0, flow: .35, depth: .45, breath: { in: 2, hold: 0, out: 2, rest: 0, ease: 'smooth' } },
-      star: { ...structuredClone(base), bands: bandsOf(PALETTES.Midas), arms: 1, density: 1.7, curve: .35, swirl: .5, flow: .35, depth: .25, breath: { in: 2.1, hold: 0, out: 2.1, rest: 0, ease: 'smooth' } },
+      spiral: { ...plainLook(), bands: bandsOf(PALETTES.Midas), arms: 2, density: 2.4, curve: .6, flow: .35, depth: .4, breath: { in: 2.1, hold: 0, out: 2.1, rest: 0, ease: 'smooth' } },
+      heart: { ...plainLook(), bands: bandsOf(PALETTES.Midas), arms: 0, density: 1.3, curve: .1, flow: .3, depth: .2, breath: { in: 2.1, hold: 0, out: 2.1, rest: 0, ease: 'smooth' } },
+      wide: { ...plainLook(), bands: bandsOf(PALETTES.Midas), arms: 2, density: .75, curve: 0, flow: .35, depth: .45, breath: { in: 2, hold: 0, out: 2, rest: 0, ease: 'smooth' } },
+      star: { ...plainLook(), bands: bandsOf(PALETTES.Midas), arms: 1, density: 1.7, curve: .35, swirl: .5, flow: .35, depth: .25, breath: { in: 2.1, hold: 0, out: 2.1, rest: 0, ease: 'smooth' } },
     },
-    mix: [], fx: { back: '#000000', bloom: 0, bloomSize: .5, split: 0, zoomBlur: 0 },
+    mix: [], over: layerDefaults(), fx: {
+      back: '#000000', backing: 'colour', key: '#00ff00', cut: 'none', cutSize: 1, cutTurn: 0, bloom: 0, bloomSize: .5, split: 0, zoomBlur: 0,
+      trail: 0, trailMode: 'light', trailTime: .6, trailZoom: 0, trailTurn: 0, trailHue: 0,
+    },
+    beat: { on: false, bpm: 120, shift: 0, follow: 'tempo', every: '1', pulse: 'kick', sharp: .3, zoom: .06, glow: .25, push: 0, hue: 0, bright: 0, split: 0, words: .08, tick: 'none', tickVolume: .5 },
+    sound: soundDefaults(),
     words: {
       on: true, lead: 0,
       items: [newMessage('Welcome back.'), newMessage('Follow the spiral'), newMessage('Breathe in, breathe out', 2), newMessage('I am calm', 3.5, .5, true)],
@@ -237,10 +270,11 @@ function normalise(s) {
   fill(s, d);
   for (const m of s.mix) {
     fill(m, layerDefaults());
-    for (const k in m.looks) fill(m.looks[k], d.looks[k]);
-    m.looks[m.pattern] ??= d.looks[m.pattern];
+    for (const k in m.looks) fill(m.looks[k], d.looks[k] || fileLook());
+    m.looks[m.pattern] ??= d.looks[m.pattern] || fileLook();
   }
   for (const o of [s, ...s.mix]) for (const l of Object.values(o.looks)) for (const b of l.bands) b.a ??= 1;
+  for (const o of s.sound.more) fill(o, newTrack());
   for (const m of w.items) { fill(m, newMessage('')); if (m.own) fill(m.own, d.words.style); }
   if (!(s.frame in FRAMES)) s.frame = '9:16';
   share(s);
@@ -263,12 +297,18 @@ let layer = 0;
 const owner = () => S.mix[layer - 1] || S;
 const look = () => owner().looks[owner().pattern];
 const patternNow = () => owner().pattern;
+const isFile = () => patternNow() === 'file';
+/* The numbers of all layers from back to front. 0 is the main pattern. */
+const ordered = (s = S) => { const all = s.mix.map((_, i) => i + 1), back = i => s.mix[i - 1].under; return [...all.filter(back), 0, ...all.filter(i => !back(i))]; };
+const layerNo = i => ordered().indexOf(i) + 1;
+const kindName = x => (x.pattern === 'file' ? MEDIA[x.look.media] : PATTERNS[x.pattern]);
 const styleNow = () => S.words.items[msg]?.own || S.words.style;
 
 /* Undo keeps whole snapshots; edits closer than 500 ms count as one step. */
 let history = [], saved = JSON.stringify(S), saveTimer;
 function changed() {
   share(S);
+  keepTime(S);
   showFinish();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(commit, 500);
@@ -305,6 +345,25 @@ function loadFonts() {
   }));
 }
 
+/* ---------- beat ---------- */
+/* Animated values that follow the beat count in beats. Their seconds come from the tempo. */
+function keepTime(s) {
+  const every = o => { for (const m of Object.values(o?.mods || {})) if (m.beats) m.sec = clamp(m.beats * 60 / s.beat.bpm, .02, 3600); };
+  every(s.over);
+  for (const o of [s, ...s.mix]) { every(o); for (const l of Object.values(o.looks)) { every(l); l.bands.forEach(every); } }
+  [s.fx, s.words.style, ...s.words.items.map(m => m.own)].forEach(every);
+}
+/* Seconds between two pushes. A looped video gets a whole number of them. */
+function pushSec(b, D) {
+  const p = b.every * 60 / b.bpm;
+  return D ? D / Math.max(1, Math.round(D / p)) : p;
+}
+/* How hard the beat pushes at a moment, 0..1. */
+function beatAt(b, t, D) {
+  if (!b.on) return 0;
+  return b.follow === 'music' ? bassAt(t) : pulseAt(b.pulse, b.sharp, (t - b.shift) / pushSec(b, D));
+}
+
 /* ---------- flash safety: warn, never block ---------- */
 const EASE_PEAK = { smooth: Math.PI / 2, straight: 1, soft: 3, sharp: 3, spring: 4.7 }; // fastest moment against the average
 /* Values that do nothing in the current way of travelling. */
@@ -315,7 +374,9 @@ function flashGuess(s) {
   const limit = 1 / 3;
   const fast = (o, l) => Object.entries(o.mods || {}).some(([key, m]) => m.sec < limit && !(l && idle(l, key)));
   const words = s.words?.on && s.words.items.some(m => { const st = m.own || s.words.style; return fast(st) || (st.blink && st.blinkOn + st.blinkOff < limit); });
-  return !!words || fast(s.fx) || stack(s).filter(shown).some(({ look: l, mix }) => {
+  const b = s.beat, pulses = b?.on && b.follow === 'tempo' ? b.bpm / 60 / b.every * (b.pulse === 'heart' ? 2 : 1) : 0;
+  const jolt = pulses > 3 && (Math.abs(b.bright) >= .1 || b.glow >= .3 || Math.abs(b.hue) >= 30);
+  return !!words || jolt || fast(s.fx) || stack(s).filter(shown).some(({ look: l, mix }) => {
     const top = k => Math.max(Math.abs(l[k]), Math.abs(l.mods?.[k]?.to ?? 0));
     const b = l.breath, t = l.trip, away = Math.max(...[l.farZoom, l.mods?.farZoom?.to ?? 1].map(z => Math.abs(Math.log(z))));
     const swing = l.travel === 'forever' ? 0 : top('density') * top('depth') * Math.PI / Math.min(b.in, b.out) * .6;
@@ -330,48 +391,77 @@ function flashGuess(s) {
    moments, one second each. A flash is a pair of opposite brightness changes of a tenth or more. The limit is
    three in a second; this already warns on reaching it over a twentieth of the picture, as the moments are samples. Yields between frames so it can run in slices. */
 let meterGl;
+/* Takes picture after picture and marks in `over` the points that flashed too often. */
+function flashCounter(over) {
+  const n = over.length, peak = new Float32Array(n), way = new Int8Array(n), turns = new Uint8Array(n);
+  let first = true;
+  return d => {
+    for (let i = 0; i < n; i++) {
+      const y = .2126 * linear[d[i * 4]] + .7152 * linear[d[i * 4 + 1]] + .0722 * linear[d[i * 4 + 2]], gap = y - peak[i];
+      if (first) peak[i] = y;
+      else if (gap * way[i] > 0) peak[i] = y;
+      else if (Math.abs(gap) >= .1 && Math.min(y, peak[i]) < .8) { way[i] = Math.sign(gap); peak[i] = y; if (++turns[i] > 5) over[i] = 1; }
+    }
+    first = false;
+  };
+}
+const linear = Float32Array.from({ length: 256 }, (_, i) => toLinear(i / 255)), shareOf = over => over.reduce((sum, x) => sum + x, 0) / over.length;
 function* flashMeter(s) {
   const a = frameRatio(), w = Math.max(8, Math.round(Math.sqrt(3600 * a))), h = Math.max(8, Math.round(w / a)), n = w * h, fps = 30;
   const c = el('canvas', { width: w, height: h }), ctx = c.getContext('2d', { willReadFrequently: true });
-  const bright = Float32Array.from({ length: 256 }, (_, i) => toLinear(i / 255)), layers = stack(s).filter(shown), over = new Uint8Array(n);
+  const layers = stack(s).filter(shown), over = new Uint8Array(n);
   meterGl ??= new PatternRenderer();
   let now = 0;
-  const move = dt => { layers.forEach(x => advance(x.clock, resolveLook(x.look, x.clock.all), dt)); now += dt; };
+  const move = dt => { layers.forEach(x => advance(x.clock, resolveLook(x.look, x.clock.all), dt, 0, {}, s.beat)); now += dt; };
   for (const start of [0, 3.7, 8.3, 14.9]) {
     while (now < start) move(1 / fps);
-    const peak = new Float32Array(n), way = new Int8Array(n), turns = new Uint8Array(n);
+    const see = flashCounter(over);
     for (let f = 0; f <= fps; f++) {
-      const drawn = layers.map(x => { const l = resolveLook(x.look, x.clock.all); return { pattern: x.pattern, l, clock: drawClock(x.clock, l), mix: x.mix && resolve(x.mix, now) }; });
-      ctx.drawImage(meterGl.draw(w * 4, h * 4, drawn, resolve(s.fx, now)), 0, 0, w, h);
-      const d = ctx.getImageData(0, 0, w, h).data;
-      for (let i = 0; i < n; i++) {
-        const y = .2126 * bright[d[i * 4]] + .7152 * bright[d[i * 4 + 1]] + .0722 * bright[d[i * 4 + 2]], gap = y - peak[i];
-        if (!f) peak[i] = y;
-        else if (gap * way[i] > 0) peak[i] = y;
-        else if (Math.abs(gap) >= .1 && Math.min(y, peak[i]) < .8) { way[i] = Math.sign(gap); peak[i] = y; if (++turns[i] > 5) over[i] = 1; }
-      }
+      const { drawn, fx } = picture(s, layers, now, 0, null, '~');
+      ctx.drawImage(meterGl.draw(w * 4, h * 4, drawn, { ...fx, trail: 0 }), 0, 0, w, h); // an afterimage only softens flashes
+      see(ctx.getImageData(0, 0, w, h).data);
       move(1 / fps);
       yield;
     }
   }
-  return over.reduce((sum, x) => sum + x, 0) / n > .05;
+  return shareOf(over) > .05;
 }
-const pictureOf = s => JSON.stringify([s.pattern, s.looks[s.pattern], s.mix, s.fx, frameRatio()]);
+/* The meter cannot run ahead through a video, so while one plays the preview itself is watched, second by second. */
+const live = { bad: false, clean: 0, since: 0, last: 0, over: null, see: null, ctx: null };
+function watchFlashes(now) {
+  if (!stack().some(x => x.pattern === 'file' && x.look.media === 'video' && shown(x))) { if (live.bad) { live.bad = false; showRisk(); } live.see = null; return; }
+  if (now - live.last < 30) return;
+  live.last = now;
+  live.ctx ??= el('canvas', { width: 48, height: 48 }).getContext('2d', { willReadFrequently: true });
+  if (!live.see || now - live.since > 1000) {
+    if (live.see) {
+      const bad = shareOf(live.over) > .05, was = live.bad;
+      live.clean = bad ? 0 : live.clean + 1;
+      live.bad = bad || (live.bad && live.clean < 8);
+      if (live.bad !== was) $('risk').hidden = !riskNow();
+    }
+    live.over = new Uint8Array(48 * 48); live.see = flashCounter(live.over); live.since = now;
+  }
+  live.ctx.drawImage(view, 0, 0, 48, 48);
+  live.see(live.ctx.getImageData(0, 0, 48, 48).data);
+}
+const pictureOf = s => JSON.stringify([s.pattern, s.looks[s.pattern], s.over, s.mix, s.fx, s.beat, frameRatio()]);
 let meter = null, meterTimer, measured = { of: '', bad: false };
+const riskNow = () => flashGuess(S) || measured.bad || live.bad;
 function flashRisk(s = S) {
-  if (flashGuess(s)) return true;
+  if (flashGuess(s) || (s === S && live.bad)) return true;
   if (pictureOf(s) === measured.of) return measured.bad;
   const run = flashMeter(s);
   let r; do r = run.next(); while (!r.done);
   return r.value;
 }
 function showRisk() {
-  $('risk').hidden = !(flashGuess(S) || measured.bad);
+  $('risk').hidden = !riskNow();
   meter = null;
   clearTimeout(meterTimer);
   meterTimer = setTimeout(() => {
     const of = pictureOf(S);
-    if (of !== measured.of) meter = { of, run: flashMeter(structuredClone({ pattern: S.pattern, looks: S.looks, mix: S.mix, fx: S.fx })) };
+    if (of !== measured.of) meter = { of, run: flashMeter(structuredClone({ pattern: S.pattern, looks: S.looks, over: S.over, mix: S.mix, fx: S.fx, beat: S.beat })) };
   }, 400);
 }
 /* A few milliseconds of measuring per drawn frame, so the preview stays smooth. */
@@ -382,12 +472,12 @@ function runMeter() {
     if (!r.done) continue;
     measured = { of: meter.of, bad: r.value };
     meter = null;
-    $('risk').hidden = !(flashGuess(S) || measured.bad);
+    $('risk').hidden = !riskNow();
   }
 }
 
 /* ---------- drawing loop ---------- */
-let stageGl, thumbGl;
+let stageGl, thumbGl, clearGl, frontGl;
 try { stageGl = new PatternRenderer(); thumbGl = new PatternRenderer(); }
 catch (e) {
   $('hint').textContent = 'This page needs WebGL 2. Turn on hardware acceleration or try another browser.';
@@ -398,27 +488,30 @@ const view = $('view'), vctx = view.getContext('2d');
    swell: how much of the breathing shows, 0..1; null means take it from the look at once. */
 const newClock = () => ({ phase: 0, trip: 0, swell: null, breath: 0, drift: 0, turn: 0, ripple: 0, wobble: 0, all: 0, mix: null });
 const clock = { ...newClock(), words: 0 };
-/* Every layer with its pattern, look and clock, bottom first. */
+/* Every layer with its pattern, look and clock. The main pattern comes first; ordered() tells how they lie. */
 const stack = (s = S) => [
-  { pattern: s.pattern, look: s.looks[s.pattern], clock: s === S ? clock : newClock() },
-  ...s.mix.map((mix, i) => ({ pattern: mix.pattern, look: mix.looks[mix.pattern], mix, clock: s === S ? ((clock.mix ??= [])[i] ??= newClock()) : newClock() })),
+  { pattern: s.pattern, look: s.looks[s.pattern], over: s.over || layerDefaults(), clock: s === S ? clock : newClock() },
+  ...s.mix.map((mix, i) => ({ pattern: mix.pattern, look: mix.looks[mix.pattern], mix, clock: s === S ? ((clock.mix ??= [])[i] ??= { ...newClock(), all: clock.all }) : newClock() })),
 ];
-const shown = x => !x.mix?.off;
+const shown = x => !(x.mix || x.over).off;
 const activeClock = () => stack()[layer].clock;
 let wipe = null, rec = null, last = performance.now(), frameNo = 0;
 
 const swellOf = l => (l.travel === 'forever' ? 0 : 1);
 /* Speeds are added up step by step, so changing or animating a speed never makes the picture jump. */
-function advance(c, l, dt, D = 0, fix = {}) {
+function advance(c, l, dt, D = 0, fix = {}, beat = S.beat) {
+  // Spinning in steps: faster on the beat and slower between, the same distance overall.
+  const mean = beat?.on && beat.push && (beat.follow === 'music' ? bassMean() : pulseMean(beat.pulse, beat.sharp));
+  const go = mean ? 1 + beat.push * (beatAt(beat, c.all, D) / mean - 1) : 1;
   if (l.travel === 'both') {
     // A looped video gets whole round trips, so it ends where it started.
     const len = breathLength(l.trip);
     c.trip += dt / (D ? D / Math.max(1, Math.round(D / len)) : len);
-  } else c.phase += l.flow * dt;
+  } else c.phase += l.flow * dt * go;
   const swell = swellOf(l);
-  c.swell = c.swell === null ? swell : c.swell + clamp(swell - c.swell, -dt, dt); // fades over a second
+  c.swell = c.swell === null ? swell : c.swell + clamp(swell - c.swell, -Math.abs(dt), Math.abs(dt)); // fades over a second
   c.drift += l.drift / 60 * dt;
-  c.turn += l.turn / 360 * dt;
+  c.turn += l.turn / 360 * dt * go;
   c.ripple += l.rippleSpeed * dt;
   c.wobble += l.wobbleSpeed * dt;
   c.breath += dt / breathLength(l.breath);
@@ -433,12 +526,12 @@ function step(c, l, dt) {
 }
 /* A loop is seamless when every motion completes whole cycles. This finds the small speed corrections that make it so. */
 function loopFixes({ pattern, look: l }, D) {
-  const n = Math.max(1, Math.round(D * S.ex.fps)), sum = newClock();
+  const n = Math.max(1, Math.round(D * (rec?.fps || S.ex.fps))), sum = newClock();
   for (let i = 0; i < n; i++) advance(sum, resolveLook(l, i * D / n, D), D / n, D);
   const whole = (v, key) => l.mods?.[key] ? Math.round(v) : v ? Math.sign(v) * Math.max(1, Math.round(Math.abs(v))) : 0;
-  const same = symmetry(pattern, l), fix = (key, value, k = 1) => (whole(sum[key] * k, value) / k - sum[key]) / D;
+  const same = symmetry(pattern, l), pair = pattern === 'file' && l.lay === 'tile' && (l.brick || l.flip) ? .5 : 1, fix = (key, value, k = 1) => (whole(sum[key] * k, value) / k - sum[key]) / D;
   return {
-    phase: fix('phase', 'flow'), drift: fix('drift', 'drift'), turn: fix('turn', 'turn', same),
+    phase: fix('phase', 'flow', pair), drift: fix('drift', 'drift'), turn: fix('turn', 'turn', same),
     ripple: fix('ripple', 'rippleSpeed'), wobble: fix('wobble', 'wobbleSpeed'), breath: fix('breath', 'breath'),
   };
 }
@@ -447,7 +540,7 @@ function symmetry(pattern, l) {
   const gcd = (a, b) => (b ? gcd(b, a % b) : Math.abs(a));
   if (l.stretch !== 1 || ['stretch', 'arms', 'points', 'fold', 'wobble', 'wobbleCount'].some(k => l.mods?.[k])) return 1;
   if (l.fold > 1) return l.fold;
-  let n = l.eyes === 'pair' ? 1 : +l.eyes > 1 ? +l.eyes : pattern === 'heart' ? 1 : pattern === 'star' ? gcd(l.points, l.arms) : l.arms;
+  let n = l.eyes === 'pair' ? 1 : +l.eyes > 1 ? +l.eyes : pattern === 'heart' || pattern === 'file' ? 1 : pattern === 'star' ? gcd(l.points, l.arms) : l.arms;
   if (l.wobble) n = gcd(n, l.wobbleCount);
   return Math.max(1, n);
 }
@@ -459,14 +552,78 @@ function drawClock(c, l) {
   }
   return out;
 }
-function compose(ctx, W, H) {
-  const D = rec?.loop;
-  const all = stack(), layers = all.map(({ pattern, look: own, clock: c, mix }, i) => {
-    const l = resolveLook(own, c.all, D);
-    return { pattern, l, clock: drawClock(c, l), wipe: wipe?.layer === i ? wipe : null, mix: mix && resolve(mix, clock.all, D) };
-  }).filter((_, i) => shown(all[i]));
-  ctx.drawImage(stageGl.draw(W, H, layers, resolve(S.fx, clock.all, D)), 0, 0);
+/* What to draw at moment t: every shown layer and the effects, with the push of the beat in them. `drawn` goes from back to front;
+   `front` lies over the words. who: a mark for whoever plays the files apart from the preview, such as the flash meter. */
+function picture(s, all, t, D, wipe, who = '') {
+  const b = s.beat, p = beatAt(b, t, D), fx = { ...resolve(s.fx, t, D) }, keys = keysOf(all, who), covers = all.some(x => x.mix?.under && shown(x));
+  if (fx.backing === 'green') fx.back = fx.key;
+  if (p) { fx.bloom += b.glow * p; fx.split += b.split * p; }
+  const made = all.map((x, i) => {
+    if (!shown(x)) return null;
+    const { pattern, look: own, clock: c, over: o } = x, at = {};
+    let l = resolveLook(own, c.all, D), mix = x.mix, pic = null;
+    // The main pattern mixes with what is behind it only when there is something to mix.
+    if (o && (covers || o.amount !== 1 || o.mode !== 'blend' || o.area !== 'all' || o.mods)) mix = o;
+    mix = mix ? resolve(mix, t, D) : null;
+    if (pattern === 'file') {
+      const now = fileNow(l, who ? t : showTime(), who ? 0 : filmLoop(), keys[i], who);
+      if (!now) return null;
+      ({ l, pic } = now); mix = { ...mix, amount: mix.amount * now.alpha };
+    }
+    Object.assign(at, drawClock(c, l));
+    if (p) { l = { ...l, bright: l.bright * Math.max(0, 1 + b.bright * p), hue: l.hue + b.hue * p }; at.zoom *= Math.max(.02, 1 + b.zoom * p); }
+    return { pattern, l, clock: at, wipe: wipe?.layer === i ? wipe : null, mix, pic, main: !!o, under: !!x.mix?.under, front: pattern === 'file' && own.front };
+  }).filter(Boolean);
+  return { drawn: [...made.filter(x => x.under), ...made.filter(x => x.main), ...made.filter(x => !x.under && !x.main && !x.front)], front: made.filter(x => x.front), fx, push: p };
+}
+const seeThrough = () => S.fx.backing === 'clear' && !rec?.flat;
+/* dt: seconds since the last drawn frame. */
+function compose(ctx, W, H, dt = 1 / 60) {
+  const { drawn, front, fx, push } = picture(S, stack(), clock.all, rec?.loop, wipe), clear = seeThrough();
+  const gl = clear ? (clearGl ??= new PatternRenderer(true)) : stageGl, image = gl.draw(W, H, drawn, fx, dt), cut = fx.cut !== 'none';
+  if (clear) ctx.clearRect(0, 0, W, H);
+  else if (cut) { ctx.fillStyle = fx.back; ctx.fillRect(0, 0, W, H); }
+  ctx.save();
+  if (cut) ctx.clip(outline(fx, W, H));
+  ctx.drawImage(image, 0, 0);
+  ctx.restore();
+  ctx.save();
+  if (push) { const k = Math.max(.02, 1 + S.beat.words * push); ctx.translate(W / 2, H / 2); ctx.scale(k, k); ctx.translate(-W / 2, -H / 2); }
   drawWords(ctx, W, H, S.words, clock.words);
+  ctx.restore();
+  for (const x of front) {
+    // Over the words there is no pattern to look at, so ways of showing that need one count as everywhere.
+    const { mode, area } = x.mix, mix = { ...x.mix, mode: 'blend', area: area in AREAS_FRONT ? area : 'all', glass: 0 };
+    ctx.save();
+    ctx.globalCompositeOperation = MODES_2D[mode];
+    ctx.drawImage((frontGl ??= new PatternRenderer(true)).draw(W, H, [{ ...x, mix }]), 0, 0);
+    ctx.restore();
+  }
+}
+const MODES_2D = { blend: 'source-over', difference: 'difference', multiply: 'multiply', screen: 'screen', overlay: 'overlay', lighten: 'lighten', darken: 'darken', add: 'lighter', colour: 'color' };
+const AREAS_FRONT = Object.fromEntries(['all', 'centre', 'outside', 'ring', 'slices'].map(k => [k, AREAS[k]]));
+/* The edge of the cut-out. Hearts and stars use the outlines set in the Shape tab. */
+let heartEdge = { key: '' };
+function outline({ cut, cutSize, cutTurn }, W, H) {
+  const path = new Path2D(), size = Math.min(W, H) / 2 * cutSize, n = 720;
+  let radius = () => 1;
+  if (cut === 'heart') {
+    const l = S.looks.heart, key = [l.hWidth, l.hLobe, l.hCleft, l.hBelly, l.hTip].join();
+    if (heartEdge.key !== key) { const r = heartTable(l); heartEdge = { key, r, most: Math.max(...r) }; }
+    radius = a => heartEdge.r[Math.round(Math.abs(a > Math.PI ? 2 * Math.PI - a : a) / Math.PI * (HEART_N - 1))] / heartEdge.most;
+  } else if (cut === 'star') {
+    const l = S.looks.star, half = Math.PI / l.points, inner = Math.cos(half) * (1 - l.tip);
+    radius = a => {
+      const b = Math.abs((a + half) % (2 * half) - half), line = inner * Math.sin(half) / (inner * Math.sin(half - b) + Math.sin(b));
+      return line + (inner + (1 - inner) * (.5 + .5 * Math.cos(l.points * a)) - line) * l.petal;
+    };
+  }
+  for (let i = 0; i < n; i++) {
+    const a = i / n * 2 * Math.PI, r = radius(a) * size, at = a + cutTurn * Math.PI / 180;
+    path.lineTo(W / 2 + Math.sin(at) * r, H / 2 - Math.cos(at) * r);
+  }
+  path.closePath();
+  return path;
 }
 const frameRatio = () => FRAMES[S.frame] || S.custom.w / S.custom.h;
 function layout() {
@@ -474,7 +631,7 @@ function layout() {
   const box = $('stage').getBoundingClientRect(), full = isFull();
   const pad = full ? 0 : phone.matches ? 8 : 24;
   // On phones: too short to stack Flat / Solid, play and full screen in one column.
-  $('app').classList.toggle('short', !full && box.height < 215);
+  $('app').classList.toggle('short', !full && box.height < ($('sound').hidden ? 215 : 267));
   let w = box.width - pad * 2, h = box.height - pad * 2;
   if (!full) { const a = frameRatio(); if (w / h > a) w = h * a; else h = w / a; }
   const dpr = Math.min(devicePixelRatio || 1, 2);
@@ -487,27 +644,33 @@ function tick(now) {
   const dt = Math.min(.1, (now - last) / 1000);
   last = now;
   if (awake !== (!!rec || (playing && isFull()))) keepAwake(!awake);
+  runSound(); runFiles();
   if (rec) return rec.recorder ? recordFrame(now) : undefined;
   if (playing) {
     step(clock, null, dt);
     const total = wordsLength(S.words);
     clock.words = total ? (clock.words + dt) % total : 0;
+    followSound();
   }
   if (wipe) { wipe.r += dt * (1.2 + wipe.r * 2.2); if (wipe.r > 5.5) wipe = null; }
-  compose(vctx, view.width, view.height);
+  compose(vctx, view.width, view.height, playing ? dt : 1 / 60); // on pause an afterimage settles into the still picture
   drawThumbs(playing ? dt : 0);
+  if (playing) watchFlashes(now);
   if (meter) runMeter();
   syncTime();
 }
 function drawThumbs(dt) {
-  const paint = frameNo++ % 4 === 0, seen = patternsBox.isConnected, looks = owner().looks, now = activeClock();
+  const paint = frameNo++ % 4 === 0, seen = patternsBox.isConnected && !patternsBox.hidden, looks = owner().looks, now = activeClock();
   const small = (ctx, pattern, l, c) => { l = resolveLook(l, c.all); ctx.drawImage(thumbGl.draw(180, 180, [{ pattern, l, clock: drawClock(c, l) }]), 0, 0); };
-  for (const [key, t] of Object.entries(thumbs)) {
+  if (!isFile()) for (const [key, t] of Object.entries(thumbs)) {
     const l = looks[key] || wear({ ...S.looks[key] }, look()), c = key === patternNow() ? now : t.clock;
     if (c !== now) step(c, resolveLook(l, c.all), dt);
     if (paint && seen) small(t.ctx, key, l, c);
   }
-  if (paint && !$('layers').hidden && !(phone.matches && tab === 'Words')) stack().forEach((x, i) => chips[i] && small(chips[i], x.pattern, x.look, x.clock));
+  if (paint && !$('layers').hidden && !(phone.matches && tab === 'Words')) {
+    const all = stack(), keys = keysOf(all);
+    all.forEach((x, i) => { if (!chips[i]) return; if (x.pattern === 'file') drawChip(chips[i], x.look, keys[i]); else small(chips[i], x.pattern, x.look, x.clock); });
+  }
 }
 
 /* ---------- colour changes spread outward from a point ---------- */
@@ -598,7 +761,13 @@ function animator(label, obj, key, target, start) {
     panel.hidden = !m;
     panel.replaceChildren();
     if (!m) return;
-    panel.append(target(m), slider('One cycle takes', m, 'sec', .1, 20, .1, { ...SEC, hard: [.02, 3600], anim: false }),
+    panel.append(target(m), m.beats ? slider('One cycle takes', m, 'beats', .5, 32, .5, { unit: 'beats', hard: [.125, 256], anim: false })
+      : slider('One cycle takes', m, 'sec', .1, 20, .1, { ...SEC, hard: [.02, 3600], anim: false }),
+      el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: !!m.beats, onchange: e => {
+        // Starts with the number of beats nearest to the present speed.
+        if (e.target.checked) { const now = m.sec * S.beat.bpm / 60; m.beats = [.5, 1, 2, 4, 8, 16, 32].reduce((a, b) => (Math.abs(Math.log(b / now)) < Math.abs(Math.log(a / now)) ? b : a)); } else delete m.beats;
+        changed(); draw();
+      } }), 'In time with the beat'),
       choose('Movement', m, 'wave', WAVES, draw),
       ...(m.wave === 'blink' ? [slider('Time at second value', m, 'duty', 0, 1, .01, { ...PCT, anim: false })] : []),
       slider('Start point', m, 'shift', 0, 1, .01, { ...PCT, anim: false }));
@@ -638,15 +807,17 @@ function colourCtl(obj, key) {
 const colourAnimator = (label, obj, key) => animator(label, obj, key,
   m => el('div', { class: 'field' }, el('span', {}, 'Goes to'), colourInput(`${label} goes to`, m, 'to')),
   () => { const [h, s, v] = hexToHsv(obj[key]); return hsvToHex((h + 40) % 360, s, v > .5 ? v * .5 : Math.min(1, v + .5)); });
+/* Objects list whole-number keys first, so choices with a key like .5 are put in order here. */
+const inOrder = options => Object.entries(options).sort((a, b) => a[0] - b[0] || 0);
 function segmented(node, options, current, pick, label) {
-  node.replaceChildren(...Object.entries(options).map(([k, name]) =>
+  node.replaceChildren(...inOrder(options).map(([k, name]) =>
     el('button', { type: 'button', role: 'radio', 'aria-checked': String(k === String(current)), onclick: () => pick(k) }, name)));
   if (label) { node.setAttribute('role', 'radiogroup'); node.setAttribute('aria-label', label); }
   return node;
 }
 function choose(label, obj, key, options, after, id = 'c-' + key) {
   const s = el('select', { id, onchange: e => { obj[key] = e.target.value; changed(); after?.(); } },
-    ...Object.entries(options).map(([v, name]) => el('option', { value: v }, name)));
+    ...inOrder(options).map(([v, name]) => el('option', { value: v }, name)));
   s.value = obj[key];
   return el('label', { class: 'pick' }, label, s);
 }
@@ -673,13 +844,14 @@ const pct = v => Math.round(v * 100) + '%';
 /* ---------- flat or solid: one choice for every spiral and type ---------- */
 const FINISHES = { flat: 'Flat', soft: 'Soft', solid: 'Solid' };
 function finishNow() {
-  const l = S.looks[S.pattern], most = Math.max(...stack().filter(shown).map(x => x.look.relief));
+  const l = S.looks[S.pattern], most = Math.max(...stack().filter(x => x.pattern !== 'file').map(x => x.look.relief));
   return most > .35 ? 'solid' : most > 0 || l.vignette > 0 ? 'soft' : 'flat';
 }
 function setFinish(name) {
   if (rec) return;
   commit();
-  for (const { look: l } of stack()) {
+  for (const { look: l, pattern } of stack()) {
+    if (pattern === 'file') continue;
     Object.assign(l, FINISH[name]);
     for (const k of ['relief', 'vignette']) if (l.mods?.[k]) delete l.mods[k];
     if (l.mods && !Object.keys(l.mods).length) delete l.mods;
@@ -699,14 +871,14 @@ const PLACES = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh
 let asking = false; // the second spiral's section is open although there is no second spiral yet
 const noSecond = () => asking && !S.mix.length;
 function whose() {
-  const n = S.mix.length + 1, names = n > 2 ? PLACES.slice(0, n).map((_, i) => String(i + 1)) : ['First spiral', 'Second spiral'];
+  const n = S.mix.length + 1, names = n > 2 ? PLACES.slice(0, n).map((_, i) => String(layerNo(i))) : S.mix[0]?.pattern === 'file' ? ['Pattern', MEDIA[S.mix[0].looks.file.media]] : ['First spiral', 'Second spiral'];
   return segmented(el('div', { class: 'seg' }), { ...names }, noSecond() ? 1 : layer, k => {
     if (+k && !S.mix.length) { asking = true; renderBody(); } else pickLayer(+k);
   }, 'Spiral to colour');
 }
 /* Switching a spiral off keeps its settings, so switching it on again brings it back as it was. */
 function overlayCheck(label) {
-  const m = S.mix[layer - 1];
+  const m = S.mix[layer - 1] || S.over;
   return el('label', { class: 'check' }, el('input', { type: 'checkbox', id: 'c-overlay', checked: !noSecond() && !m.off, onchange: e => {
     if (noSecond()) return addLayer(S.pattern);
     commit(); m.off = !e.target.checked; changed(); refresh();
@@ -715,6 +887,7 @@ function overlayCheck(label) {
 
 /* ---------- colour tab ---------- */
 function colourTab() {
+  if (isFile()) return fileColourTab();
   const over = noSecond() || layer > 0, m = S.mix[layer - 1], onPhone = phone.matches;
   const top = [whose(), ...(over ? [overlayCheck(`${PLACES[noSecond() ? 1 : layer]} overlapping spiral`)] : [])];
   const finish = part('Flat or solid', [finishCtl(), ...(onPhone ? [el('p', { class: 'note' }, 'Flat is plain colour. Solid adds light and shadow, so the bands look round.')] : [el('hr')])]);
@@ -870,7 +1043,13 @@ function colourTab() {
 
 /* ---------- shape tab ---------- */
 const OUTLINES = { Star: [5, .4, 0], Flower: [6, .45, 1], Triangle: [3, 0, 0], Square: [4, 0, 0], Hexagon: [6, 0, 0], Burst: [12, .6, 0] };
+/* Bending the plane works the same for patterns and pictures. */
+const warpCtls = () => [
+  lookCtl('swirl'), lookCtl('fold'), el('p', { class: 'note' }, 'Mirror slices fold the picture like a kaleidoscope. 0 is off.'),
+  ...['ripple', 'rippleCount', 'rippleSpeed', 'wobble', 'wobbleCount', 'wobbleSpeed'].map(k => lookCtl(k)),
+];
 function shapeTab() {
+  if (isFile()) return fileShapeTab();
   const l = look(), o = owner(), pattern = o.pattern;
   const few = label => slider(label, l, 'arms', 0, 6, 1, LOOK.arms[4]);
   return [
@@ -888,10 +1067,7 @@ function shapeTab() {
       choose('How many', l, 'eyes', EYES, renderBody),
       ...(l.eyes === '1' ? [] : [lookCtl('eyeGap')]),
     ], true),
-    group('Warp', [
-      lookCtl('swirl'), lookCtl('fold'), el('p', { class: 'note' }, 'Mirror slices fold the pattern like a kaleidoscope. 0 is off.'),
-      ...['ripple', 'rippleCount', 'rippleSpeed', 'wobble', 'wobbleCount', 'wobbleSpeed'].map(k => lookCtl(k)),
-    ], true),
+    group('Warp', warpCtls(), true),
     group('Edges and light', ['soft', 'softGrow', 'relief', 'light', 'shine', 'shineSize'].map(k => lookCtl(k))),
     group('Position', [...['x', 'y', 'angle', 'stretch'].map(k => lookCtl(k)), check('Mirror', l, 'mirror')]),
     group('Centre dot, corners and grain', [
@@ -978,33 +1154,34 @@ function movingValues() {
   const take = (obj, where, l) => Object.keys(obj.mods || {}).forEach(key => { if (!l || !idle(l, key)) out.push({ obj, key, where }); });
   all.forEach(({ pattern, look: l, mix }, i) => {
     if (mix?.off) return;
-    const name = all.length > 1 ? `${i + 1} ${PATTERNS[pattern]}` : PATTERNS[pattern];
+    const kind = kindName({ pattern, look: l }), name = all.length > 1 ? `${layerNo(i)} ${kind}` : kind;
     take(l, name, l);
     l.bands.forEach((b, j) => take(b, `${name}, band ${j + 1}`));
     if (mix) take(mix, name);
   });
+  take(S.over, 'Main pattern');
   take(S.fx, 'Whole picture');
   take(S.words.style, 'Words');
   S.words.items.forEach(m => m.own && take(m.own, m.text || 'Empty'));
   return out;
 }
 function motionTab() {
-  const l = look(), list = movingValues();
+  const l = look(), list = movingValues(), file = isFile(), lies = file && l.lay === 'once'; // one picture has nothing that runs through it
   return [
+    ...(file ? fileTiming() : []),
     segmented(el('div', { class: 'seg' }), TRAVEL, l.travel, setTravel, 'Travel'),
     ...(l.travel === 'both' ? [
-      lookCtl('far'),
-      el('p', { class: 'note' }, 'Colour cycles before it turns back. Below zero sets off the other way.'),
+      ...(lies ? [] : [lookCtl('far'), el('p', { class: 'note' }, `${file ? 'Copies' : 'Colour cycles'} before it turns back. Below zero sets off the other way.`)]),
       lookCtl('farTurn'), lookCtl('farZoom'), ...tripEditor(l.trip),
     ] : [
-      lookCtl('flow', l.travel === 'forever' ? 'Speed' : patternNow() === 'heart' ? 'Flow' : 'Spin'),
-      el('p', { class: 'note' }, `Colour cycles a second. Below zero runs the other way.${l.travel === 'forever' ? ' It never turns back: breathing is off here, and its settings are kept.' : ''}`),
+      ...(lies ? [] : [lookCtl('flow', l.travel === 'forever' || file ? 'Speed' : patternNow() === 'heart' ? 'Flow' : 'Spin'), ...(file && l.lay === 'tile' ? [choose('Moves', l, 'glide', GLIDES)] : [])]),
+      el('p', { class: 'note' }, `${lies ? '' : `${file ? 'Copies' : 'Colour cycles'} a second. Below zero runs the other way.`}${l.travel === 'forever' ? ' It never turns back: breathing is off here, and its settings are kept.' : ''}`),
     ]),
     lookCtl('turn'),
     ...(l.travel === 'forever' ? [] : [group('Breathing', [lookCtl('depth'), lookCtl('breathZoom'), ...breathEditor(l.breath)], true)]),
     group('Everything you have animated', list.length ? list.map(({ obj, key, where }) => {
-      const m = obj.mods[key];
-      return el('div', { class: 'moving' }, el('span', {}, nameOf(key), el('small', {}, `${where}, ${WAVES[m.wave].toLowerCase()}, every ${+m.sec.toFixed(2)} s`)),
+      const m = obj.mods[key], every = m.beats ? `${m.beats} beat${m.beats === 1 ? '' : 's'}` : `${+m.sec.toFixed(2)} s`;
+      return el('div', { class: 'moving' }, el('span', {}, nameOf(key), el('small', {}, `${where}, ${WAVES[m.wave].toLowerCase()}, every ${every}`)),
         el('button', { type: 'button', class: 'quiet', onclick: () => { delete obj.mods[key]; if (!Object.keys(obj.mods).length) delete obj.mods; changed(); renderBody(); } }, 'Stop'));
     }) : [el('p', { class: 'note' }, 'None yet. Press the wave button beside any value to make it move.')], true),
   ];
@@ -1068,13 +1245,19 @@ function buildScene({ base, mix = [], fx = {} }, finish = finishNow()) {
     return { ...structuredClone(d.looks[pattern]), ...FINISH[finish], relief: relief * strength, ...structuredClone(rest), bands: clear ? gaps(bands) : bands };
   };
   return {
-    pattern: base[0], looks: { [base[0]]: made(base) }, fx: { ...d.fx, ...structuredClone(fx) },
+    pattern: base[0], looks: { [base[0]]: made(base) }, fx: { ...d.fx, ...structuredClone(fx) }, beat: d.beat,
     mix: mix.map(m => ({ pattern: m[0], looks: { [m[0]]: made(m) }, ...layerDefaults(), ...structuredClone(m[2]) })),
   };
 }
 function useScene(scene) {
   commit();
-  S.pattern = scene.pattern; Object.assign(S.looks, scene.looks); S.mix = scene.mix; S.fx = scene.fx;
+  // The user's own files stay where they are.
+  const own = S.mix.filter(m => m.pattern === 'file'), behind = own.some(m => m.under && !m.off), main = scene.looks[scene.pattern];
+  if (behind && main.bands.every(b => b.a > .95)) main.bands = gaps(main.bands);
+  S.pattern = scene.pattern; Object.assign(S.looks, scene.looks); S.over = layerDefaults();
+  S.mix = [...own.filter(m => m.under), ...scene.mix.slice(0, MAX_LAYERS - 1 - own.length), ...own.filter(m => !m.under)];
+  // The kind of background is chosen for the video, not for one look.
+  S.fx = { ...scene.fx, backing: S.fx.backing, key: S.fx.key };
   layer = 0; band = 0; wipe = null; clock.mix = null;
   changed(); refresh();
 }
@@ -1119,13 +1302,14 @@ function scenes() {
   return el('div', { class: 'scenes' }, ...sceneTiles);
 }
 const readyMixes = () => [scenes(), button('Surprise me', () => useScene(randomScene()), { style: 'flex:none' }),
-  el('p', { class: 'note' }, 'These replace your patterns and keep your words. Undo brings your patterns back.')];
+  el('p', { class: 'note' }, 'These replace your patterns and keep your words and files. Undo brings your patterns back.')];
 const fromTable = (table, obj, key) => { const [name, a, b, st, o] = table[key]; return slider(name, obj, key, a, b, st, o); };
 /* The palette colour that differs most from everything already visible. */
 function standOut() {
   const rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
   const seen = stack().flatMap(x => x.look.bands.filter(b => b.a > .3).map(b => rgb(b.c)));
   const gap = c => Math.min(...seen.map(s => Math.hypot(...rgb(c).map((v, i) => v - s[i]))));
+  if (!seen.length) return PALETTES.Midas[0];
   return Object.values(PALETTES).map(p => p[0]).reduce((a, b) => (gap(b) > gap(a) ? b : a));
 }
 function addLayer(pattern) {
@@ -1144,40 +1328,80 @@ function addLayer(pattern) {
   layer = S.mix.length; band = 0; chosen.Mix = 'This layer';
   changed(); refresh();
 }
+/* Changes the order of the layers. The chosen layer stays chosen and every layer keeps its own time. */
+function arrange(act) {
+  commit();
+  const mine = S.mix[layer - 1], clocks = new Map(S.mix.map((m, i) => [m, clock.mix?.[i]]));
+  act();
+  layer = S.mix.indexOf(mine) + 1;
+  clock.mix = S.mix.map(m => clocks.get(m));
+  changed(); refresh();
+}
+const covered = () => S.looks[S.pattern].bands.every(b => b.a > .95) && S.over.amount > .95 && S.over.mode === 'blend' && S.over.area === 'all' && !S.over.off;
+function moveLayer(by) {
+  const list = ordered(), at = list.indexOf(layer), all = S.mix, was = all.some(m => m.under);
+  if (!(at + by in list)) return;
+  [list[at], list[at + by]] = [list[at + by], list[at]];
+  arrange(() => { S.mix = list.filter(Boolean).map(i => Object.assign(all[i - 1], { under: list.indexOf(i) < list.indexOf(0) })); });
+  if (!was && S.mix.some(m => m.under) && covered()) toast('The pattern now covers it. Clear some bands of the pattern to see it.');
+}
 function mixTab() {
-  const m = S.mix[layer - 1], full = S.mix.length + 1 >= MAX_LAYERS;
-  const add = part('Add a layer', [el('p', { class: 'note' }, full ? `That is all ${MAX_LAYERS} layers.` : 'Lay another pattern on top:'),
+  const file = isFile(), main = !layer, m = main ? S.over : S.mix[layer - 1], full = S.mix.length + 1 >= MAX_LAYERS, list = ordered(), at = list.indexOf(layer);
+  const add = part('Add a layer', [
+    button('Add your own file', () => pickFiles(), { disabled: full, id: 'lay-file', class: S.mix.some(m => m.pattern === 'file') ? 'btn wide' : 'gold wide' }),
+    el('p', { class: 'note' }, full ? `That is all ${MAX_LAYERS} layers.` : 'Pictures, GIFs, videos or sounds, several at once. They stay on your device.'),
+    el('p', { class: 'note' }, 'Or lay another pattern on top:'),
     el('div', { class: 'row' }, ...Object.entries(PATTERNS).map(([k, name]) => button(name, () => addLayer(k), { disabled: full, id: 'lay-' + k })))]);
-  const clear = m && look().bands.some(b => b.a < 1);
-  const swap = d => {
-    const i = layer - 1, j = i + d, c = clock.mix;
-    [S.mix[i], S.mix[j]] = [S.mix[j], S.mix[i]]; [c[i], c[j]] = [c[j], c[i]];
-    layer += d; changed(); refresh();
-  };
-  const place = m && [
+  const clear = !file && look().bands.some(b => b.a < 1), front = file && look().front;
+  const place = [
     ...(['centre', 'outside', 'ring'].includes(m.area) ? ['reach'] : []), ...(m.area === 'slices' ? ['slices', 'areaTurn'] : []),
     ...(['all', 'bands', 'dark', 'light'].includes(m.area) ? [] : ['edge']),
   ];
-  const threshold = m && ['dark', 'light'].includes(m.area);
+  const threshold = ['dark', 'light'].includes(m.area), single = main && !S.mix.length;
   return [
-    ...(m ? part('This layer', [
-      overlayCheck('Show this layer'),
+    ...(single ? [] : part('This layer', [
+      ...(file ? fileHead(m) : []),
+      overlayCheck(file ? 'Show this file' : main ? 'Show the main pattern' : 'Show this layer'),
       choose('How it mixes', m, 'mode', BLENDS), fromTable(MIX, m, 'amount'),
-      button(clear ? 'Make every band solid' : 'Clear every second band', () => { const l = look(); setBands(clear ? l.bands.map(b => ({ ...b, a: 1 })) : gaps(l.bands)); renderBody(); }, { style: 'flex:none' }),
-      el('p', { class: 'note' }, 'Clear bands show what lies below. Set the opacity of each band in Colour.'),
-      choose('Where it shows', m, 'area', AREAS, renderBody),
+      ...(file ? [] : [
+        button(clear ? 'Make every band solid' : 'Clear every second band', () => { const l = look(); setBands(clear ? l.bands.map(b => ({ ...b, a: 1 })) : gaps(l.bands)); renderBody(); }, { style: 'flex:none' }),
+        el('p', { class: 'note' }, 'Clear bands show what lies below. Set the opacity of each band in Colour.'),
+      ]),
+      choose('Where it shows', m, 'area', front ? AREAS_FRONT : main ? Object.fromEntries(Object.entries(AREAS).filter(([k]) => k !== 'bands')) : AREAS, renderBody),
       ...(threshold ? [slider('Brightness limit', m, 'reach', 0, 2, .01, { unit: '%', scale: 50, hard: [0, 2] }), fromTable(MIX, m, 'edge')] : []),
       ...place.map(k => fromTable(MIX, m, k)),
-      fromTable(MIX, m, 'glass'), el('p', { class: 'note' }, 'Glass bend lets the pattern below distort this one.'),
+      ...(main || front ? [] : [fromTable(MIX, m, 'glass'), el('p', { class: 'note' }, 'Glass bend lets the pattern below distort this one.')]),
       el('div', { class: 'row wrap' },
-        button('Move down', () => swap(-1), { disabled: layer < 2 }), button('Move up', () => swap(1), { disabled: layer === S.mix.length }),
-        button('Remove', () => { commit(); S.mix.splice(layer - 1, 1); clock.mix.splice(layer - 1, 1); layer--; band = 0; changed(); refresh(); })),
-    ]) : part('Add a layer', [el('p', { class: 'note' }, S.mix.length ? 'This is the bottom pattern. Pick another layer above to change how it mixes.' : `Lay up to ${MAX_LAYERS - 1} more patterns over this one. Each keeps its own colours, shape and motion.`)])),
+        button('Move down', () => moveLayer(-1), { disabled: at === 0 || front }), button('Move up', () => moveLayer(1), { disabled: at === list.length - 1 || front }),
+        ...(main ? [] : [button('Remove', () => { commit(); S.mix.splice(layer - 1, 1); clock.mix?.splice(layer - 1, 1); layer = 0; band = 0; changed(); refresh(); })])),
+    ])),
     ...add,
     ...(phone.matches ? [] : [group('Ready mixes', readyMixes(), true)]),
-    group('Whole picture', [colourCtl(S.fx, 'back'), el('p', { class: 'note' }, 'The background shows through clear bands of the bottom pattern.'), ...Object.keys(FX).map(k => fromTable(FX, S.fx, k))], true),
+    group('Whole picture', ['bloom', 'bloomSize', 'split', 'zoomBlur'].map(k => fromTable(FX, S.fx, k)), true),
+    group('Afterimage', [fromTable(FX, S.fx, 'trail'), choose('Kind', S.fx, 'trailMode', TRAILS),
+      ...['trailTime', 'trailZoom', 'trailTurn', 'trailHue'].map(k => fromTable(FX, S.fx, k)),
+      el('p', { class: 'note' }, 'The pattern leaves a fading picture of itself behind. The words stay sharp.')], true),
+    group('Background', backgroundCtl(), true),
   ];
 }
+
+function backgroundCtl() {
+  const fx = S.fx, bottom = S.looks[S.pattern], open = bottom.bands.some(b => b.a < 1), clear = fx.backing === 'clear';
+  return [
+    choose('Background', fx, 'backing', BACKING, () => { showBacking(); renderBody(); }),
+    ...(clear ? [] : [colourCtl(fx, fx.backing === 'green' ? 'key' : 'back')]),
+    el('p', { class: 'note' }, 'The background shows through clear bands of the bottom pattern and around a cut-out.'
+      + (clear ? ' GIF, WebM and still images keep it see-through. MP4 cannot, so there it becomes the background colour.' : fx.backing === 'green' ? ' A video editor can replace this colour with another video.' : '')),
+    button(open ? 'Make the bottom bands solid' : 'Clear every second bottom band', () => {
+      commit(); bottom.bands = open ? bottom.bands.map(b => ({ ...b, a: 1 })) : gaps(bottom.bands); changed(); renderBody();
+    }, { style: 'flex:none' }),
+    choose('Cut out', fx, 'cut', CUTS, renderBody),
+    ...(fx.cut === 'none' ? [] : [fromTable(FX, fx, 'cutSize'), ...(fx.cut === 'circle' ? [] : [fromTable(FX, fx, 'cutTurn')])]),
+    ...(fx.cut === 'heart' || fx.cut === 'star' ? [el('p', { class: 'note' }, `Its outline is the one set for ${PATTERNS[fx.cut]} in Shape.`)] : []),
+  ];
+}
+/* A chequered board behind the preview marks what is see-through. */
+const showBacking = () => view.classList.toggle('clear', S.fx.backing === 'clear');
 
 /* ---------- words tab ---------- */
 function wordsTab() {
@@ -1262,7 +1486,7 @@ const patternsBox = $('patterns');
 /* Phones only: what the desktop shows above its tabs and beside the timeline. */
 function patternTab() {
   return [
-    ...part('Patterns', [patternsBox, ...readyMixes()]),
+    ...part('Patterns', [...(isFile() ? [button('Back to the main pattern', () => pickLayer(0), { style: 'flex:none' }), el('p', { class: 'note' }, 'Your own file is chosen now. Its settings are in the other tabs.')] : []), patternsBox, ...readyMixes()]),
     ...part('Frame shape', [segmented(el('div', { class: 'seg' }), frameNames, S.frame, pickFrame, 'Frame shape'), ...(S.frame === 'Custom' ? [el('div', { class: 'custom' }, ...customSize())] : [])]),
     ...part('All settings', fileTab()),
     ...(isApp ? [] : part('Install app', installSteps())),
@@ -1273,13 +1497,15 @@ function patternTab() {
 const span = ([, min, max, , o]) => o.hard || [min, max];
 const limits = table => Object.fromEntries(Object.entries(table).map(([key, row]) => [key, span(row)]));
 const LIMITS = {
-  look: limits(LOOK), style: limits(STYLE), mix: limits(MIX), fx: limits(FX), band: { w: [.01, 100], a: [0, 1] },
+  look: limits(LOOK), file: { ...limits(STYLE), ...limits(LOOK), ...limits(FILE) }, style: limits(STYLE), mix: limits(MIX), fx: limits(FX), band: { w: [.01, 100], a: [0, 1] },
   curve: { in: [.05, 600], hold: [0, 600], out: [.05, 600], rest: [0, 600] }, custom: { w: [64, 7680], h: [64, 7680] },
-  ex: { runs: [1, 100], seconds: [.5, 1800], short: [64, 4320], fps: [1, 240], mbps: [.2, 200] },
-  words: { lead: [0, 600] }, item: { dur: [.05, 600], gap: [0, 600] }, mod: { sec: [.02, 3600], shift: [0, 1], duty: [0, 1] },
+  ex: { runs: [1, 100], seconds: [.5, 1800], short: [64, 4320], fps: [1, 240], mbps: [.2, 200], kbps: [32, 320], gifShort: [64, 1440], gifFps: [5, 50], dither: [0, 1] },
+  beat: limits(BEAT), sound: limits(SOUND), words: { lead: [0, 600] }, item: { dur: [.05, 600], gap: [0, 600] }, mod: { sec: [.02, 3600], shift: [0, 1], duty: [0, 1] },
 };
 const CHOICES = {
   pattern: PATTERNS, frame: FRAMES, travel: TRAVEL, eyes: EYES, ease: EASE_NAMES, mode: BLENDS, area: AREAS,
+  backing: BACKING, cut: CUTS, trailMode: TRAILS, every: EVERY, follow: FOLLOW, pulse: PULSES, format: FORMATS, tick: TICKS, repeat: REPEATS, kind: TONES, noise: NOISES,
+  lay: LAYS, fit: FITS, mask: MASKS, glide: GLIDES, media: MEDIA,
   font: FONTS, caps: CAPS, align: ALIGN, in: MOVES, out: MOVES, reveal: REVEAL, wave: WAVES,
 };
 /* A settings file may come from anyone, so nothing in it is trusted: the result has the shape of `model`,
@@ -1289,6 +1515,7 @@ function tidyValue(v, model, key, lim) {
   if (typeof v !== typeof model) return model;
   if (typeof model === 'boolean') return v;
   if (CHOICES[key]) return Object.hasOwn(CHOICES[key], v) ? v : model;
+  if (key === 'file') return /^\w{0,40}$/.test(v) ? v : model;
   if (readHex(model)) return readHex(v) || model;
   return v.slice(0, 2000);
 }
@@ -1299,7 +1526,8 @@ function tidy(raw, model, lim = {}) {
     out[key] = tidyValue(raw?.[key], m, key, lim);
     const mod = raw?.mods?.[key];
     if (mod && typeof mod === 'object' && (typeof m === 'number' || readHex(String(m)))) {
-      mods[key] = { to: tidyValue(mod.to, out[key], key, lim), ...tidy(mod, { sec: 2, wave: 'smooth', shift: 0, duty: .5 }, LIMITS.mod) };
+      mods[key] = { to: tidyValue(mod.to, out[key], key, lim), ...tidy(mod, { sec: 2, wave: 'smooth', shift: 0, duty: .5 }, LIMITS.mod),
+        ...(mod.beats > 0 ? { beats: clamp(+mod.beats || 1, .125, 256) } : {}) };
     }
   }
   if (Object.keys(mods).length) out.mods = mods;
@@ -1309,17 +1537,21 @@ function readSettings(text) {
   const file = JSON.parse(text), raw = file?.settings || file, d = defaults(), list = v => (Array.isArray(v) ? v : []);
   if (!Object.keys(PATTERNS).some(k => raw?.looks?.[k])) throw new Error('not a settings file');
   const readLook = (l, k) => {
-    const m = d.looks[k], bands = list(l?.bands).slice(0, MAX_BANDS).map(b => tidy(b, { c: '#000000', w: 1, a: 1 }, LIMITS.band));
-    return { ...tidy(l, m, LIMITS.look), bands: bands.length > 1 ? bands : m.bands, trip: tidy(l?.trip, m.trip, LIMITS.curve), breath: tidy(l?.breath, m.breath, LIMITS.curve) };
+    const m = d.looks[k] || fileLook(), bands = list(l?.bands).slice(0, MAX_BANDS).map(b => tidy(b, { c: '#000000', w: 1, a: 1 }, LIMITS.band));
+    return { ...tidy(l, m, k === 'file' ? LIMITS.file : LIMITS.look), bands: bands.length > 1 ? bands : m.bands, trip: tidy(l?.trip, m.trip, LIMITS.curve), breath: tidy(l?.breath, m.breath, LIMITS.curve) };
   };
   const readLooks = (o, keys) => Object.fromEntries(keys.map(k => [k, readLook(o?.looks?.[k], k)]));
   const w = raw.words, style = s => tidy(s, d.words.style, LIMITS.style);
   return normalise({
     ...tidy(raw, d), v: d.v, custom: tidy(raw.custom, d.custom, LIMITS.custom), ex: tidy(raw.ex, d.ex, LIMITS.ex), fx: tidy(raw.fx, d.fx, LIMITS.fx),
+    beat: tidy(raw.beat, d.beat, LIMITS.beat),
+    sound: { ...tidy(raw.sound, d.sound, LIMITS.sound), ...Object.fromEntries(['music', 'voice', 'tone'].map(k => [k, tidy(raw.sound?.[k], d.sound[k], LIMITS.sound)])),
+      more: list(raw.sound?.more).slice(0, MAX_SOUNDS).map(o => tidy(o, newTrack(), LIMITS.sound)) },
+    over: tidy(raw.over, d.over, LIMITS.mix),
     looks: readLooks(raw, Object.keys(PATTERNS)),
     mix: list(raw.mix).slice(0, MAX_LAYERS - 1).map(m => {
-      const { pattern } = tidy(m, { pattern: 'spiral' });
-      return { pattern, ...tidy(m, layerDefaults(), LIMITS.mix), looks: readLooks(m, Object.keys(PATTERNS).filter(k => k === pattern || m?.looks?.[k])) };
+      const { pattern } = m?.pattern === 'file' ? m : tidy(m, { pattern: 'spiral' });
+      return { pattern, ...tidy(m, layerDefaults(), LIMITS.mix), looks: readLooks(m, pattern === 'file' ? ['file'] : Object.keys(PATTERNS).filter(k => k === pattern || m?.looks?.[k])) };
     }),
     words: {
       ...tidy(w, d.words, LIMITS.words), style: style(w?.style),
@@ -1338,25 +1570,110 @@ function saveFile(blob, name) {
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
-function exportSettings() {
+async function exportSettings() {
   commit();
-  const day = new Date().toLocaleDateString('sv'), text = JSON.stringify({ app: 'BrainMelter', saved: day, settings: S }, null, 1);
-  (isApp && iPhone ? shareInstead(saveFile) : saveFile)(new Blob([text], { type: 'application/json' }), `brainmelter-settings-${day}.json`);
+  const day = new Date().toLocaleDateString('sv'), text = JSON.stringify({ app: 'BrainMelter', saved: day, settings: S }, null, 1), save = isApp && iPhone ? shareInstead(saveFile) : saveFile;
+  const json = new Blob([text], { type: 'application/json' }), own = await packFiles(S);
+  // With files of the user's own in it, the design becomes a ZIP that holds them too.
+  save(own.length ? await packZip([{ name: 'settings.json', blob: json }, ...own]) : json, `brainmelter-settings-${day}.${own.length ? 'zip' : 'json'}`);
   toast('Settings saved to your downloads');
 }
 $('settingsfile').onchange = async e => {
   const file = e.target.files[0];
   if (!file) return;
   try {
-    if (file.size > 5e6) throw new Error('too big');
-    replaceAll(readSettings(await file.text()), 'Settings imported. Undo brings the old ones back.');
+    replaceAll(await openSettings(file), 'Settings imported. Undo brings the old ones back.');
   } catch { toast('That file has no BrainMelter settings in it'); }
   e.target.value = ''; // so the same file can be chosen again
 };
+
+/* ---------- share link ----------
+   The whole design sits in the link itself, after the #, which browsers never send to the server.
+   Only what differs from the defaults goes in, packed small. */
+const OWN = KEY + '.own', SHARED = KEY + '.shared'; // the look from before a shared one was opened, and that shared one
+function lean(o, d) {
+  const out = {};
+  for (const [k, v] of Object.entries(o)) {
+    if (Array.isArray(v) || (v && typeof v === 'object' && !d?.[k])) out[k] = v;
+    else if (v && typeof v === 'object') { const x = lean(v, d[k]); if (Object.keys(x).length) out[k] = x; } else if (v !== d?.[k]) out[k] = v;
+  }
+  return out;
+}
+function leanSettings(s) {
+  const d = defaults(), looks = o => Object.fromEntries(Object.entries(o.looks).filter(([k]) => k === o.pattern || (o === s && k === s.fx.cut)).map(([k, l]) => {
+    const x = lean(l, d.looks[k]);
+    if (JSON.stringify(l.bands) === JSON.stringify(d.looks[k].bands)) delete x.bands;
+    return [k, x];
+  }));
+  const out = { ...lean({ ...s, looks: undefined, mix: undefined, sound: undefined, words: undefined }, d), looks: looks(s) };
+  // Files of the user's own stay on this device, and so do the layers that show them.
+  const mix = s.mix.filter(m => m.pattern !== 'file');
+  if (!mix.some(m => m.under)) delete out.over;
+  if (mix.length) out.mix = mix.map(m => ({ ...lean({ ...m, looks: undefined, pattern: undefined }, layerDefaults()), pattern: m.pattern, looks: looks(m) }));
+  // Of the sound a link carries only the tone and the volume.
+  const { tone, volume } = lean(s.sound, d.sound);
+  if (tone || volume !== undefined) out.sound = { ...(tone && { tone }), ...(volume !== undefined && { volume }) };
+  const style = lean(s.words.style, d.words.style);
+  out.words = { ...lean({ ...s.words, items: undefined, style: undefined }, d.words), ...(Object.keys(style).length ? { style } : {}),
+    items: s.words.items.map(m => ({ ...lean({ ...m, own: undefined }, newMessage('')), ...(m.own ? { own: { ...lean(m.own, d.words.style), font: m.own.font } } : {}) })) };
+  return out;
+}
+const through = (bytes, stream) => new Blob([bytes]).stream().pipeThrough(stream);
+const toBase64 = bytes => { let t = ''; for (let i = 0; i < bytes.length; i += 8192) t += String.fromCharCode(...bytes.subarray(i, i + 8192)); return btoa(t).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, ''); };
+async function makeLink() {
+  const bytes = new TextEncoder().encode(JSON.stringify(leanSettings(S))), base = location.href.split('#')[0];
+  if (!window.CompressionStream) return `${base}#j=${toBase64(bytes)}`;
+  return `${base}#s=${toBase64(new Uint8Array(await new Response(through(bytes, new CompressionStream('deflate-raw'))).arrayBuffer()))}`;
+}
+async function readLink(hash) {
+  const [, kind, code] = /^#([sj])=([\w-]+)$/.exec(hash) || [];
+  if (!code || code.length > 4e5) throw new Error('not a share link');
+  const bytes = fromBase64(code.replaceAll('-', '+').replaceAll('_', '/'));
+  if (kind === 'j') return readSettings(new TextDecoder().decode(bytes));
+  // Unpacks piece by piece and gives up on anything far larger than a real design.
+  const reader = through(bytes, new DecompressionStream('deflate-raw')).getReader(), parts = [];
+  for (let size = 0, r; !(r = await reader.read()).done;) { if ((size += r.value.length) > 3e6) throw new Error('too big'); parts.push(r.value); }
+  return readSettings(await new Blob(parts).text());
+}
+/* Opens the design in the address. What was here before comes back with Undo, or later from the settings. */
+async function openLink() {
+  if (!/^#[sj]=/.test(location.hash)) return;
+  const { hash } = location;
+  window.history.replaceState(null, '', location.pathname + location.search); // so a reload keeps later changes
+  let s;
+  try { s = await readLink(hash); } catch { return toast('This link is damaged or incomplete'); }
+  commit();
+  if (JSON.stringify(leanSettings(S)) === JSON.stringify(leanSettings(s))) return;
+  // Going from one shared design to the next keeps the own look of before.
+  try { if (localStorage.getItem(SHARED) !== saved) localStorage.setItem(OWN, saved); } catch { /* storage blocked: Undo still works */ }
+  setSound(false);
+  const risky = flashRisk(s);
+  replaceAll(s, risky ? 'This design flashes quickly, so it is paused. Press play if that is safe for you.' : 'Shared design opened. Undo brings yours back.');
+  try { localStorage.setItem(SHARED, saved); } catch { /* as above */ }
+  if (risky) { measured = { of: pictureOf(S), bad: true }; showRisk(); setPlaying(false); }
+}
+async function shareLink() {
+  commit();
+  let url;
+  try { url = await makeLink(); } catch { return toast('The link could not be made'); }
+  if (phone.matches && navigator.share) { try { await navigator.share({ title: 'BrainMelter', url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  try { await navigator.clipboard.writeText(url); toast('Link copied'); } catch { prompt('Copy this link', url); }
+}
+function ownLook() {
+  let text = null;
+  try { text = localStorage.getItem(OWN); } catch { /* storage blocked */ }
+  return text;
+}
 function fileTab() {
   const row = (label, act, note) => el('div', { class: 'act' }, button(label, act), el('p', { class: 'note' }, note));
+  const own = usedFiles(S).length;
   return [
-    row('Export all settings', exportSettings, 'Saves everything you have set to a file: patterns, colours, motion, mix, words and video options.'),
+    row('Share a link to this design', shareLink, `Whoever opens the link sees exactly this design and can change their own copy.${own ? ' Your own pictures, videos and sounds are not in it: use the export below for those.' : ''}`),
+    ...(ownLook() ? [row('Bring back my own design', () => {
+      const text = ownLook();
+      localStorage.removeItem(OWN); replaceAll(normalise(JSON.parse(text)), 'Your own design is back');
+    }, 'The one you had before you opened a shared link.')] : []),
+    row('Export all settings', exportSettings, `Saves everything you have set to a file: patterns, colours, motion, mix, words, sound and video options.${own ? ' Your own pictures, videos and sounds go in too, as one ZIP file.' : ''}`),
     row('Import all settings', () => $('settingsfile').click(), 'Opens such a file and replaces what you have now.'),
     row('Reset all settings', () => replaceAll(defaults(), 'Everything is reset. Undo brings it back.'), 'Puts everything back to the start.'),
     el('p', { class: 'note' }, 'Undo brings your old settings back after an import or a reset, until you close the page.'),
@@ -1392,8 +1709,8 @@ if (location.protocol === 'https:') navigator.serviceWorker?.register('sw.js').c
 let hush = false;
 function shareInstead(save) {
   return (blob, name) => {
-    const image = name.endsWith('png'), file = new File([blob], name, { type: blob.type || (image ? 'image/png' : 'video/mp4') });
-    const title = name.endsWith('json') ? 'Your settings are ready' : `Your ${image ? 'image' : 'video'} is ready`;
+    const file = new File([blob], name, { type: blob.type }), kind = { json: 'settings are', zip: 'settings are', png: 'image is', gif: 'GIF is' }[name.split('.').pop()] || 'video is';
+    const title = `Your ${kind} ready`;
     if (!navigator.canShare?.({ files: [file] })) return save(blob, name);
     hush = true; // skips the "saved to your downloads" message that follows
     $('readytitle').textContent = title;
@@ -1408,6 +1725,7 @@ const ICONS = {
   Shape: 'M12 3.5l2.600 5.400 5.900.8-4.300 4.100 1.100 5.900-5.300-2.900-5.300 2.900 1.100-5.900L3.5 9.700l5.900-.8z',
   Motion: 'M4 9h13M13.5 5.5L17 9l-3.5 3.5M20 16H7M10.5 12.5L7 16l3.5 3.5',
   Mix: 'M9 3.5h11.5V15H9zM15 15v5.5H3.5V9H9',
+  Sound: 'M4 9.500v5h3.500l5 4v-13l-5 4zM16 9a4.500 4.500 0 0 1 0 6M18.500 6.500a8 8 0 0 1 0 11',
   Words: 'M5 7V5h14v2M12 5v14M9 19h6',
   File: 'M6 3.5h8l4 4v13H6z',
 };
@@ -1432,7 +1750,7 @@ function groupsOf(nodes) {
   return out;
 }
 const centre = (strip, chip) => { strip.scrollLeft = chip.offsetLeft - strip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2; };
-const TABS = { Pattern: patternTab, Colour: colourTab, Shape: shapeTab, Motion: motionTab, Mix: mixTab, Words: wordsTab, File: fileTab }; // phones have File inside Pattern, wide screens show the patterns above the tabs
+const TABS = { Pattern: patternTab, Colour: colourTab, Shape: shapeTab, Motion: motionTab, Mix: mixTab, Words: wordsTab, Sound: soundTab, File: fileTab }; // phones have File inside Pattern, wide screens show the patterns above the tabs
 function renderBody() {
   syncs = []; curveDots = [];
   band = clamp(band, 0, look().bands.length - 1);
@@ -1524,14 +1842,16 @@ for (const [k, name] of Object.entries(PATTERNS)) {
 let chips = [];
 function renderLayers() {
   chips = [];
-  $('layers').hidden = !S.mix.length && !phone.matches;
-  $('layers').replaceChildren(...stack().map(({ pattern, mix }, i) => {
+  $('layers').hidden = false;
+  const all = stack(), list = ordered();
+  $('layers').replaceChildren(...list.map((i, n) => {
     const c = el('canvas', { width: 180, height: 180 });
-    chips.push(c.getContext('2d'));
-    return el('button', { type: 'button', role: 'radio', 'aria-checked': String(i === layer), class: mix?.off ? 'off' : '', onclick: () => pickLayer(i) }, c, `${i + 1} ${PATTERNS[pattern]}`);
-  }), ...(phone.matches ? [el('button', { type: 'button', class: 'more', 'aria-label': 'Add a layer', onclick: () => { chosen.Mix = 'Add a layer'; openTab('Mix'); } }, '+')] : []));
+    chips[i] = c.getContext('2d');
+    return el('button', { type: 'button', role: 'radio', 'aria-checked': String(i === layer), class: shown(all[i]) ? '' : 'off', onclick: () => pickLayer(i) }, c, `${n + 1} ${kindName(all[i])}`);
+  }), phone.matches ? el('button', { type: 'button', class: 'more', 'aria-label': 'Add a layer', onclick: () => { chosen.Mix = 'Add a layer'; openTab('Mix'); } }, '+')
+    : el('button', { type: 'button', class: 'more', title: 'Pictures, GIFs, videos or sounds', onclick: () => pickFiles() }, '+ Your own file'));
   // Keep the chosen layer in sight when the strip is wider than the panel.
-  const strip = $('layers'), chip = strip.children[layer];
+  const strip = $('layers'), chip = strip.children[list.indexOf(layer)];
   centre(strip, chip);
   strip.scrollTop = chip.offsetTop - (strip.clientHeight - chip.offsetHeight) / 2;
 }
@@ -1562,7 +1882,7 @@ function renderTrack() {
   }
   w.items.forEach((m, i) => {
     const clip = el('button', { type: 'button', class: 'clip' + (i === msg ? ' sel' : ''), onclick: () => {
-      msg = i; clock.words = startOf(i) + Math.min(.5, m.dur / 2); openTab('Words'); renderTrack();
+      msg = i; jumpTo(startOf(i) + Math.min(.5, m.dur / 2)); openTab('Words'); renderTrack();
     } }, m.text || 'Empty');
     const space = el('div', { class: 'space' });
     const size = () => { clip.style.width = m.dur * PPS + 'px'; space.style.width = m.gap * PPS + 'px'; };
@@ -1571,7 +1891,7 @@ function renderTrack() {
   });
   kids.push(el('button', { type: 'button', class: 'add', onclick: () => {
     w.items.push(newMessage('New message'));
-    w.on = true; msg = w.items.length - 1; clock.words = startOf(msg) + .5;
+    w.on = true; msg = w.items.length - 1; jumpTo(startOf(msg) + .5);
     chosen.Words = 'Message';
     changed(); openTab('Words'); renderTrack();
     const t = $('msgtext'); t.focus({ preventScroll: phone.matches }); t.select();
@@ -1597,6 +1917,7 @@ function setPlaying(v) {
 }
 $('play').onclick = () => setPlaying(!playing);
 $('undo').onclick = undo;
+$('sound').onclick = () => { setSound(!player.on); if (player.on) setPlaying(true); if (tab === 'Sound') renderBody(); };
 /* iPhones allow full screen for videos only, so there the stage covers the page instead. */
 const isFull = () => !!document.fullscreenElement || $('stage').classList.contains('cover');
 let leaveTimer;
@@ -1640,36 +1961,42 @@ addEventListener('keydown', e => {
 });
 
 /* ---------- touching the pattern ---------- */
-/* One finger or the mouse bends the pattern, or moves the words. Two fingers set size and rotation. */
+/* One finger or the mouse bends the pattern, or moves the words or a picture. Two fingers set size and rotation. */
 const fingers = new Map();
-let grip = null, tapped = null;
+let grip = null, tapped = null, outside = false;
 function takeHold() {
-  const words = tab === 'Words', o = words ? styleNow() : look(), box = view.getBoundingClientRect(), [a, b] = [...fingers.values()];
-  grip = { words, o, box, at: a, from: { ...o }, moved: grip?.moved || false, two: b && { far: Math.hypot(b.x - a.x, b.y - a.y), angle: Math.atan2(b.y - a.y, b.x - a.x) } };
+  const words = tab === 'Words', file = !words && isFile(), o = words ? styleNow() : look(), box = view.getBoundingClientRect(), [a, b] = [...fingers.values()];
+  grip = { words, file, o, box, at: a, from: { ...o }, moved: grip?.moved || false, two: b && { far: Math.hypot(b.x - a.x, b.y - a.y), angle: Math.atan2(b.y - a.y, b.x - a.x) } };
 }
 const inTurn = d => ((d + 180) % 360 + 360) % 360 - 180;
 view.addEventListener('pointerdown', e => {
   if (rec) return;
   if (isFull()) showLeave();
-  if (e.isPrimary) { fingers.clear(); grip = null; }
+  if (e.isPrimary) {
+    fingers.clear(); grip = null;
+    // Taking hold of a picture chooses it.
+    const b = view.getBoundingClientRect(), i = tab === 'Words' ? 0 : fileAt((e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height);
+    if (i && i !== layer) pickLayer(i);
+    outside = !i;
+  }
   fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (fingers.size < 3) takeHold();
 });
 addEventListener('pointermove', e => {
   if (!grip || !fingers.has(e.pointerId)) return;
   fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  const { words, o, box, at, from, two } = grip, [a, b] = [...fingers.values()];
+  const { words, file, o, box, at, from, two } = grip, [a, b] = [...fingers.values()];
   if (two && b) {
     const by = Math.hypot(b.x - a.x, b.y - a.y) / Math.max(20, two.far), turn = inTurn((Math.atan2(b.y - a.y, b.x - a.x) - two.angle) * 180 / Math.PI);
     const size = words ? 'size' : 'zoom', angle = words ? 'rotate' : 'angle', [lo, hi] = words ? [.02, 1] : [.1, 6];
     // Snaps upright, so a pinch alone does not tilt anything.
-    const to = Math.round(inTurn(from[angle] + (words ? turn : -turn)));
+    const to = Math.round(inTurn(from[angle] + turn));
     o[size] = Math.round(clamp(from[size] * by, lo, hi) * 1000) / 1000;
     o[angle] = Math.abs(to) < 5 ? 0 : to;
   } else if (!two && !grip.done) {
     const dx = (a.x - at.x) / box.width, dy = (a.y - at.y) / box.height;
     if (!grip.moved && Math.hypot(a.x - at.x, a.y - at.y) < 5) return;
-    if (words) {
+    if (words || file) {
       // Snaps to the middle, so centring by hand is easy.
       const snap = v => (Math.abs(v) < .015 ? 0 : v);
       o.x = Math.round(snap(clamp(from.x + dx, -1, 1)) * 1000) / 1000; o.y = Math.round(snap(clamp(from.y - dy, -1, 1)) * 1000) / 1000;
@@ -1692,28 +2019,39 @@ function letGo(e) {
     const b = view.getBoundingClientRect(), m = Math.min(b.width, b.height) / 2;
     tapped = null;
     $('hint').classList.add('gone');
-    turnToGold((e.clientX - b.left - b.width / 2) / m, -(e.clientY - b.top - b.height / 2) / m);
-  } else tapped = still ? { t: now, x: e.clientX, y: e.clientY } : null;
+    if (!isFile()) turnToGold((e.clientX - b.left - b.width / 2) / m, -(e.clientY - b.top - b.height / 2) / m);
+  } else if (still && outside && isFile()) pickLayer(0); // a tap beside a picture goes back to the pattern
+  else tapped = still ? { t: now, x: e.clientX, y: e.clientY } : null;
 }
+/* The wheel resizes a chosen picture, and turns it while Shift is held. */
+view.addEventListener('wheel', e => {
+  if (rec || tab === 'Words' || !isFile()) return;
+  e.preventDefault();
+  const l = look(), by = e.deltaY || e.deltaX;
+  if (e.shiftKey) l.angle = Math.round(inTurn(l.angle + Math.sign(by) * 3)); else l.zoom = Math.round(clamp(l.zoom * Math.exp(-clamp(by, -200, 200) * .0012), .02, 20) * 1000) / 1000;
+  syncs.forEach(f => f()); changed();
+}, { passive: false });
 addEventListener('pointerup', letGo);
 addEventListener('pointercancel', letGo);
 
 /* ---------- export lock ----------
-   The export code ships encrypted in export.locked.js. The password is the key, so it appears nowhere in this project. */
+   The export code ships encrypted in export.code.js, and its key in export.locked.js. The password opens that one and appears nowhere in this project. */
 const fromBase64 = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
 async function unlockExport(password) {
   const { salt, iv, rounds, data } = window.LOCKED_EXPORT;
   const raw = await crypto.subtle.importKey('raw', new TextEncoder().encode(password.normalize('NFC')), 'PBKDF2', false, ['deriveKey']);
   const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: fromBase64(salt), iterations: rounds }, raw, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
   const code = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromBase64(iv) }, key, fromBase64(data));
-  document.head.append(el('script', { textContent: new TextDecoder().decode(code) }));
+  // What the password unlocks is itself the key to the export code, so that code can change without the password.
+  const inner = await crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', code), 'AES-GCM', false, ['decrypt']);
+  const script = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromBase64(window.EXPORT_CODE.iv) }, inner, fromBase64(window.EXPORT_CODE.data));
+  document.head.append(el('script', { textContent: new TextDecoder().decode(script) }));
   const save = isApp && iPhone ? shareInstead(window.download) : window.download;
-  // The locked code still names files after the old project.
-  window.download = (blob, name) => save(blob, name.replace(/^midas-/, 'brainmelter-'));
+  window.download = save;
 }
 $('export').onclick = () => {
   if (window.openExport) return window.openExport();
-  if (!window.LOCKED_EXPORT) return toast('Export is not set up yet. Run lock-export.mjs first.');
+  if (!window.LOCKED_EXPORT || !window.EXPORT_CODE) return toast('Export is not set up yet. Run lock-export.mjs first.');
   if (!window.crypto?.subtle) return toast('Export needs a secure (https) address');
   $('lockerror').hidden = true;
   $('lock').showModal();
@@ -1755,8 +2093,10 @@ function refresh() {
   }
   msg = clamp(msg, 0, Math.max(0, S.words.items.length - 1));
   layer = clamp(layer, 0, S.mix.length);
+  patternsBox.hidden = isFile();
   for (const [k, t] of Object.entries(thumbs)) t.btn.setAttribute('aria-checked', String(k === patternNow()));
-  renderLayers(); renderTabs(); renderBody(); renderTrack(); renderFrames(); layout(); showRisk(); showFinish();
+  fetchSounds(); fetchFiles();
+  renderLayers(); renderTabs(); renderBody(); renderTrack(); renderFrames(); showSound(); showBacking(); layout(); showRisk(); showFinish();
 }
 addEventListener('pagehide', commit);
 phone.addEventListener('change', () => { refresh(); fitKeyboard(); });
@@ -1769,4 +2109,7 @@ setPlaying(playing);
 refresh();
 fitKeyboard();
 setTimeout(() => $('hint').classList.add('gone'), 9000);
+tidySounds().catch(() => {});
+openLink();
+addEventListener('hashchange', openLink);
 requestAnimationFrame(tick);
